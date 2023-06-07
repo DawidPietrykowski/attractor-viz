@@ -1,13 +1,17 @@
 use std::fs;
+use std::sync::Arc;
 use vulkano::device::{Device, Queue};
 use vulkano::sync;
 use vulkano::sync::GpuFuture;
 use vulkano::memory::allocator::StandardMemoryAllocator;
+use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
+use vulkano::pipeline::ComputePipeline;
+use vulkano::shader::ShaderModule;
 
 struct Engine{
-    device: Device,
+    device: Arc<Device>,
     memory_allocator: StandardMemoryAllocator,
-    queue: Queue
+    queue: Arc<Queue>
 }
 
 impl Engine {
@@ -66,65 +70,70 @@ impl Engine {
         let memory_allocator = StandardMemoryAllocator::new_default(device.clone());
 
         Engine{
-            device: device,
-
+            device,
+            memory_allocator,
+            queue
         }
+    }
+
+    pub fn create_buffer_from_iter<T, I>(&self, iter: I) -> Subbuffer<[T]>
+        where
+            T: BufferContents,
+            I: IntoIterator<Item = T>,
+            I::IntoIter: ExactSizeIterator,
+    {
+        use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage};
+        Buffer::from_iter(
+            &self.memory_allocator,
+            BufferCreateInfo {
+                usage: BufferUsage::STORAGE_BUFFER,
+                ..Default::default()
+            },
+            AllocationCreateInfo {
+                usage: MemoryUsage::Upload,
+                ..Default::default()
+            },
+            iter,
+        )
+            .expect("failed to create buffer")
+    }
+
+    pub fn create_pipeline(&self, shader: Arc<ShaderModule>) -> Arc<ComputePipeline> {
+        use vulkano::pipeline::ComputePipeline;
+
+        ComputePipeline::new(
+            self.device.clone(),
+            shader.entry_point("main").unwrap(),
+            &(),
+            None,
+            |_| {},
+        ).expect("failed to create compute pipeline")
     }
 }
 
 fn main() {
+    let engine: Engine = Engine::new();
 
-
-
-
-
-
-
-    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
-    use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage};
 
     let data_iter = 0..65536u32;
-    let data_buffer = Buffer::from_iter(
-        &memory_allocator,
-        BufferCreateInfo {
-            usage: BufferUsage::STORAGE_BUFFER,
-            ..Default::default()
-        },
-        AllocationCreateInfo {
-            usage: MemoryUsage::Upload,
-            ..Default::default()
-        },
-        data_iter,
-    )
-        .expect("failed to create buffer");
-
+    let data_buffer = engine.create_buffer_from_iter(data_iter);
 
     mod cs {
-        vulkano_shaders::shader!{
-            ty: "compute",
+        vulkano_shaders::shader! {
             path: "shader.compute",
+            ty: "compute"
         }
     }
-
-    let shader = cs::load(device.clone())
+    let shader = cs::load(engine.device.clone())
         .expect("failed to create shader module");
 
-    use vulkano::pipeline::ComputePipeline;
-
-    let compute_pipeline = ComputePipeline::new(
-        device.clone(),
-        shader.entry_point("main").unwrap(),
-        &(),
-        None,
-        |_| {},
-    )
-        .expect("failed to create compute pipeline");
+    let compute_pipeline = engine.create_pipeline(shader);
 
     use vulkano::pipeline::Pipeline;
     use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
     use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 
-    let descriptor_set_allocator = StandardDescriptorSetAllocator::new(device.clone());
+    let descriptor_set_allocator = StandardDescriptorSetAllocator::new(engine.device.clone());
     let pipeline_layout = compute_pipeline.layout();
     let descriptor_set_layouts = pipeline_layout.set_layouts();
 
@@ -146,13 +155,13 @@ fn main() {
     use vulkano::pipeline::PipelineBindPoint;
 
     let command_buffer_allocator = StandardCommandBufferAllocator::new(
-        device.clone(),
+        engine.device.clone(),
         StandardCommandBufferAllocatorCreateInfo::default(),
     );
 
     let mut command_buffer_builder = AutoCommandBufferBuilder::primary(
         &command_buffer_allocator,
-        queue.queue_family_index(),
+        engine.queue.queue_family_index(),
         CommandBufferUsage::OneTimeSubmit,
     )
         .unwrap();
@@ -172,8 +181,8 @@ fn main() {
 
     let command_buffer = command_buffer_builder.build().unwrap();
 
-    let future = sync::now(device.clone())
-        .then_execute(queue.clone(), command_buffer)
+    let future = sync::now(engine.device.clone())
+        .then_execute(engine.queue.clone(), command_buffer)
         .unwrap()
         .then_signal_fence_and_flush()
         .unwrap();
