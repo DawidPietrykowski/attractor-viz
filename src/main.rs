@@ -1,62 +1,84 @@
+use std::fs;
+use vulkano::device::{Device, Queue};
 use vulkano::sync;
 use vulkano::sync::GpuFuture;
+use vulkano::memory::allocator::StandardMemoryAllocator;
+
+struct Engine{
+    device: Device,
+    memory_allocator: StandardMemoryAllocator,
+    queue: Queue
+}
+
+impl Engine {
+    fn new() -> Engine {
+        use vulkano::VulkanLibrary;
+        use vulkano::instance::{Instance, InstanceCreateInfo};
+
+        let library = VulkanLibrary::new().expect("no local Vulkan library/DLL");
+        let instance = Instance::new(
+            library,
+            InstanceCreateInfo {
+                enumerate_portability: true,
+                ..Default::default()
+            },
+        )
+            .expect("failed to create instance");
+
+        let physical_device = instance
+            .enumerate_physical_devices()
+            .expect("could not enumerate devices")
+            .next()
+            .expect("no devices available");
+
+        for family in physical_device.queue_family_properties() {
+            println!("Found a queue family with {:?} queue(s)", family.queue_count);
+        }
+
+        use vulkano::device::QueueFlags;
+
+        let queue_family_index = physical_device
+            .queue_family_properties()
+            .iter()
+            .enumerate()
+            .position(|(_queue_family_index, queue_family_properties)| {
+                queue_family_properties.queue_flags.contains(QueueFlags::GRAPHICS)
+            })
+            .expect("couldn't find a graphical queue family") as u32;
+
+        use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo};
+
+        let (device, mut queues) = Device::new(
+            physical_device,
+            DeviceCreateInfo {
+                // here we pass the desired queue family to use by index
+                queue_create_infos: vec![QueueCreateInfo {
+                    queue_family_index,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        )
+            .expect("failed to create device");
+
+        let queue = queues.next().unwrap();
+
+        let memory_allocator = StandardMemoryAllocator::new_default(device.clone());
+
+        Engine{
+            device: device,
+
+        }
+    }
+}
 
 fn main() {
-    use vulkano::VulkanLibrary;
-    use vulkano::instance::{Instance, InstanceCreateInfo};
-
-    let library = VulkanLibrary::new().expect("no local Vulkan library/DLL");
-    let instance = Instance::new(
-        library,
-        InstanceCreateInfo {
-            enumerate_portability: true,
-            ..Default::default()
-        },
-    )
-        .expect("failed to create instance");
 
 
-    let physical_device = instance
-        .enumerate_physical_devices()
-        .expect("could not enumerate devices")
-        .next()
-        .expect("no devices available");
 
-    for family in physical_device.queue_family_properties() {
-        println!("Found a queue family with {:?} queue(s)", family.queue_count);
-    }
 
-    use vulkano::device::QueueFlags;
 
-    let queue_family_index = physical_device
-        .queue_family_properties()
-        .iter()
-        .enumerate()
-        .position(|(_queue_family_index, queue_family_properties)| {
-            queue_family_properties.queue_flags.contains(QueueFlags::GRAPHICS)
-        })
-        .expect("couldn't find a graphical queue family") as u32;
 
-    use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo};
-
-    let (device, mut queues) = Device::new(
-        physical_device,
-        DeviceCreateInfo {
-            // here we pass the desired queue family to use by index
-            queue_create_infos: vec![QueueCreateInfo {
-                queue_family_index,
-                ..Default::default()
-            }],
-            ..Default::default()
-        },
-    )
-        .expect("failed to create device");
-
-    let queue = queues.next().unwrap();
-
-    use vulkano::memory::allocator::StandardMemoryAllocator;
-
-    let memory_allocator = StandardMemoryAllocator::new_default(device.clone());
 
     use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
     use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage};
@@ -76,24 +98,12 @@ fn main() {
     )
         .expect("failed to create buffer");
 
+
     mod cs {
         vulkano_shaders::shader!{
-        ty: "compute",
-        src: r"
-            #version 460
-
-            layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
-
-            layout(set = 0, binding = 0) buffer Data {
-                uint data[];
-            } buf;
-
-            void main() {
-                uint idx = gl_GlobalInvocationID.x;
-                buf.data[idx] *= 12;
-            }
-        ",
-    }
+            ty: "compute",
+            path: "shader.compute",
+        }
     }
 
     let shader = cs::load(device.clone())
