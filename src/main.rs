@@ -247,6 +247,30 @@ where
 fn main() {
     let mut engine: Engine = Engine::new();
 
+    use vulkano::image::{ImageDimensions, StorageImage};
+    use vulkano::format::Format;
+
+    let image = StorageImage::new(
+        &engine.memory_allocator,
+        ImageDimensions::Dim2d {
+            width: 1024,
+            height: 1024,
+            array_layers: 1, // images can be arrays of layers
+        },
+        Format::R32G32B32A32_SFLOAT,
+        Some(engine.queue.queue_family_index()),
+    )
+        .unwrap();
+
+    use vulkano::image::view::ImageView;
+
+    let view = ImageView::new_default(image.clone()).unwrap();
+
+    // image.save("image.png").unwrap();
+
+
+
+
     mod cs {
         vulkano_shaders::shader! {
             ty: "compute",
@@ -295,13 +319,20 @@ fn main() {
                                                      BufferUsage::STORAGE_BUFFER,
                                                      MemoryUsage::Upload);
 
+    // let image_data_buffer = engine.create_buffer_from_iter((0..1024 * 1024 * 4).map(|_| 0u8),
+    //                                                        BufferUsage::TRANSFER_DST,
+    //                                                        MemoryUsage::Download);
+
     let descriptor_set = engine.create_descriptor_set(compute_pipeline.clone(),
                                                       [
                                                           WriteDescriptorSet::buffer(0, data_buffer.clone()),
                                                           WriteDescriptorSet::buffer(1, struct_buffer.clone()),
-                                                          WriteDescriptorSet::buffer(2, shader_data_buffer.clone())
+                                                          WriteDescriptorSet::buffer(2, shader_data_buffer.clone()),
+                                                          WriteDescriptorSet::image_view(4, view.clone())
                                                       ], // 0 is the binding
                                                       );
+
+
 
     push_constants.a = 5;
     engine.dispatch(descriptor_set.clone(), compute_pipeline.clone(), 1024, push_constants).wait(None).unwrap();
