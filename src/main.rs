@@ -10,16 +10,25 @@ use vulkano::command_buffer::allocator::{StandardCommandBufferAllocator, Standar
 use vulkano::command_buffer::{AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, PrimaryAutoCommandBuffer};
 use vulkano::descriptor_set::allocator::{StandardDescriptorSetAlloc, StandardDescriptorSetAllocator};
 use vulkano::descriptor_set::{DescriptorSet, PersistentDescriptorSet, WriteDescriptorSet};
+use vulkano::half::f16;
 use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint};
 use vulkano::shader::ShaderModule;
-use vulkano::shader::spirv::ImageChannelOrder::A;
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 
-#[derive(BufferContents)]
+#[derive(BufferContents, Clone, Copy)]
 #[repr(C)]
 struct ShaderObject {
-    a: u32,
-    b: u32,
+    camera_position: [f32; 4], // 4 * 4  16
+    camera_rotation: [f32; 4], // 4 * 4  32
+    _PixelOffset: [f32; 2],    // 4 * 2  40
+    screenSize: [i32; 2],     // 4 * 2  48
+    iterations: i32,       // 4      52
+    _Seed: f32,          // 4      56
+    objectcount: i32,      // 4      60
+    _sample: i32,          // 4      64
+    _samples: i32,         // 4      68
+    dt: f32,             // 4      72
+    mouse_movement: [f32; 2],         // 4 * 2  80
 }
 
 struct Engine{
@@ -123,7 +132,7 @@ impl Engine {
         }
     }
 
-    pub fn create_buffer_from_iter<T, I>(&self, iter: I) -> Subbuffer<[T]>
+    pub fn create_buffer_from_iter<T, I>(&self, iter: I, buffer_usage: BufferUsage, memory_usage: MemoryUsage) -> Subbuffer<[T]>
         where
             T: BufferContents,
             I: IntoIterator<Item = T>,
@@ -133,11 +142,11 @@ impl Engine {
         Buffer::from_iter(
             &self.memory_allocator,
             BufferCreateInfo {
-                usage: BufferUsage::STORAGE_BUFFER,
+                usage: buffer_usage,
                 ..Default::default()
             },
             AllocationCreateInfo {
-                usage: MemoryUsage::Upload,
+                usage: memory_usage,
                 ..Default::default()
             },
             iter,
@@ -182,7 +191,7 @@ impl Engine {
 
     }
 
-    pub fn create_descriptor_set(&self, compute_pipeline: Arc<ComputePipeline>, buffer: Subbuffer<impl ?Sized>)
+    pub fn create_descriptor_set(&self, compute_pipeline: Arc<ComputePipeline>, buffers: impl IntoIterator<Item = WriteDescriptorSet>)
         -> Arc<PersistentDescriptorSet<StandardDescriptorSetAlloc>> {
 
         let pipeline_layout = compute_pipeline.layout();
@@ -195,7 +204,7 @@ impl Engine {
         PersistentDescriptorSet::new(
             &self.descriptor_set_allocator,
             descriptor_set_layout.clone(),
-            [WriteDescriptorSet::buffer(0, buffer.clone())], // 0 is the binding
+            buffers
         )
             .unwrap()
     }
@@ -209,15 +218,19 @@ impl Engine {
             .unwrap()
     }
 
-    pub fn dispatch(&mut self, descriptor_set: Arc<PersistentDescriptorSet>,
-                    compute_pipeline: Arc<ComputePipeline>, worker_count_1d: u32) ->
-        FenceSignalFuture<CommandBufferExecFuture<NowFuture>>{
+    pub fn dispatch<Pc>(&mut self, descriptor_set: Arc<PersistentDescriptorSet>,
+                    compute_pipeline: Arc<ComputePipeline>, worker_count_1d: u32, push_constants: Pc) ->
+        FenceSignalFuture<CommandBufferExecFuture<NowFuture>>
+where
+    Pc: BufferContents,
+    {
         let work_group_counts = [worker_count_1d, 1, 1];
 
         let mut command_buffer = self.create_command_buffer_builder();
             command_buffer.bind_pipeline_compute(compute_pipeline.clone())
             .bind_descriptor_sets(PipelineBindPoint::Compute, compute_pipeline.layout().clone(), 0 as u32, descriptor_set,)
-            .dispatch(work_group_counts)
+                .push_constants(compute_pipeline.layout().clone(), 0, push_constants)
+                .dispatch(work_group_counts)
             .unwrap();
 
         let command_buffer = command_buffer.build().unwrap();
@@ -236,23 +249,72 @@ fn main() {
 
     mod cs {
         vulkano_shaders::shader! {
-            path: "shader.compute",
-            ty: "compute"
+            ty: "compute",
+            path: "shader.compute"
         }
     }
+
     let compute_pipeline = engine.create_pipeline(cs::load(engine.device.clone())
         .expect("failed to create shader module"));
+    let mut push_constants = cs::PushConstants {
+        // end_color: self.end_color,
+        // c: c.into(),
+        // scale: scale.into(),
+        // translation: translation.into(),
+        // palette_size: self.palette_size,
+        // max_iters: max_iters as i32,
+        // is_julia: is_julia as u32,
+        a: 1 as i32
+    };
 
+
+
+    let my_struct = ShaderObject{
+        camera_position: [0.0, 0.0, 0.0, 0.0],
+        camera_rotation: [0.0, 0.0, 0.0, 0.0],
+        _PixelOffset: [0.0, 0.0],
+        screenSize: [0, 0],
+        iterations: 5,
+        _Seed: 0.0,
+        objectcount: 0,
+        _sample: 0,
+        _samples: 0,
+        dt: 0.0,
+        mouse_movement: [0.0, 0.0],
+    };
+
+    let struct_buffer = engine.create_buffer_from_iter([my_struct.clone()],
+                                                       BufferUsage::STORAGE_BUFFER,
+                                                       MemoryUsage::Upload);
+
+    let shader_data_buffer = engine.create_buffer_from_data(my_struct.clone(),
+                                                       BufferUsage::UNIFORM_BUFFER,
+                                                       MemoryUsage::Upload);
     let data_iter = 0..65536u32;
-    let data_buffer = engine.create_buffer_from_iter(data_iter);
+    let data_buffer = engine.create_buffer_from_iter(data_iter,
+                                                     BufferUsage::STORAGE_BUFFER,
+                                                     MemoryUsage::Upload);
 
-    let descriptor_set = engine.create_descriptor_set(compute_pipeline.clone(), data_buffer.clone());
+    let descriptor_set = engine.create_descriptor_set(compute_pipeline.clone(),
+                                                      [
+                                                          WriteDescriptorSet::buffer(0, data_buffer.clone()),
+                                                          WriteDescriptorSet::buffer(1, struct_buffer.clone()),
+                                                          WriteDescriptorSet::buffer(2, shader_data_buffer.clone())
+                                                      ], // 0 is the binding
+                                                      );
 
-    engine.dispatch(descriptor_set, compute_pipeline, 1024).wait(None).unwrap();
-
+    push_constants.a = 5;
+    engine.dispatch(descriptor_set.clone(), compute_pipeline.clone(), 1024, push_constants).wait(None).unwrap();
+    let mut content = data_buffer.read().unwrap();
+    for (n, val) in content.iter().enumerate() {
+        assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32);
+    }
+    drop(content);
+    push_constants.a = 10;
+    engine.dispatch(descriptor_set.clone(), compute_pipeline.clone(), 1024, push_constants).wait(None).unwrap();
     let content = data_buffer.read().unwrap();
     for (n, val) in content.iter().enumerate() {
-        assert_eq!(*val, n as u32 * 12);
+        assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32 * 15);
     }
 
     println!("Everything succeeded!");

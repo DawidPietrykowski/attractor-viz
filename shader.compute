@@ -2,11 +2,49 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) buffer Data {
+struct myStruct{
+    vec4 camera_position; // 4 * 4  16
+    vec4 camera_rotation; // 4 * 4  32
+    vec2 _PixelOffset;    // 4 * 2  40
+    ivec2 screenSize;     // 4 * 2  48
+    int iterations;       // 4      52
+    float _Seed;          // 4      56
+    int objectcount;      // 4      60
+    int _sample;          // 4      64
+    int _samples;         // 4      68
+    float dt;             // 4      72
+    vec2 mouse_movement;         // 4 * 2  80
+};
+
+layout(set=0, binding = 0) buffer Data1 {
 uint data[];
-} buf;
+} data1;
+
+layout(std140, set = 0, binding = 1) buffer Data2 {
+myStruct data[];
+} data2;
+
+
+layout(std140, set = 0, binding=2) uniform shader_data{
+    vec4 camera_position; // 4 * 4  16
+    vec4 camera_rotation; // 4 * 4  32
+    vec2 _PixelOffset;    // 4 * 2  40
+    ivec2 screenSize;     // 4 * 2  48
+    int iterations;       // 4      52
+    float _Seed;          // 4      56
+    int _objectcount;      // 4      60
+    int _sample;          // 4      64
+    int _samples;         // 4      68
+    float dt;             // 4      72
+    vec2 mouse_movement;  // 4 * 2  80
+};
+
+layout(push_constant) uniform PushConstants {
+    int a;
+} push_constants;
+
 
 void main() {
-uint idx = gl_GlobalInvocationID.x;
-buf.data[idx] *= 12;
+    uint idx = gl_GlobalInvocationID.x;
+    data1.data[idx] *= push_constants.a + data2.data[0].iterations + iterations;
 }
