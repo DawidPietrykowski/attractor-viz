@@ -1,37 +1,51 @@
-use std::any::Any;
-use std::{fmt, fs};
 use std::sync::Arc;
-use vulkano::device::{Device, Queue, QueueFlags};
-use vulkano::sync;
-use vulkano::sync::GpuFuture;
-use vulkano::memory::allocator::{MemoryUsage, StandardMemoryAllocator};
+
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
-use vulkano::command_buffer::allocator::{StandardCommandBufferAllocator, StandardCommandBufferAllocatorCreateInfo};
-use vulkano::command_buffer::{AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, PrimaryAutoCommandBuffer};
-use vulkano::descriptor_set::allocator::{StandardDescriptorSetAlloc, StandardDescriptorSetAllocator};
-use vulkano::descriptor_set::{DescriptorSet, PersistentDescriptorSet, WriteDescriptorSet};
-use vulkano::half::f16;
+use vulkano::command_buffer::allocator::{
+    StandardCommandBufferAllocator, StandardCommandBufferAllocatorCreateInfo,
+};
+use vulkano::command_buffer::{
+    AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, PrimaryAutoCommandBuffer,
+};
+use vulkano::descriptor_set::allocator::{
+    StandardDescriptorSetAlloc, StandardDescriptorSetAllocator,
+};
+use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
+use vulkano::device::{Device, Queue};
+use vulkano::memory::allocator::{MemoryUsage, StandardMemoryAllocator};
 use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint};
 use vulkano::shader::ShaderModule;
+use vulkano::sync;
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
+use vulkano::sync::GpuFuture;
 
 #[derive(BufferContents, Clone, Copy)]
 #[repr(C)]
 struct ShaderObject {
-    camera_position: [f32; 4], // 4 * 4  16
-    camera_rotation: [f32; 4], // 4 * 4  32
-    _PixelOffset: [f32; 2],    // 4 * 2  40
-    screenSize: [i32; 2],     // 4 * 2  48
-    iterations: i32,       // 4      52
-    _Seed: f32,          // 4      56
-    objectcount: i32,      // 4      60
-    _sample: i32,          // 4      64
-    _samples: i32,         // 4      68
-    dt: f32,             // 4      72
-    mouse_movement: [f32; 2],         // 4 * 2  80
+    camera_position: [f32; 4],
+    // 4 * 4  16
+    camera_rotation: [f32; 4],
+    // 4 * 4  32
+    _PixelOffset: [f32; 2],
+    // 4 * 2  40
+    screenSize: [i32; 2],
+    // 4 * 2  48
+    iterations: i32,
+    // 4      52
+    _Seed: f32,
+    // 4      56
+    objectcount: i32,
+    // 4      60
+    _sample: i32,
+    // 4      64
+    _samples: i32,
+    // 4      68
+    dt: f32,
+    // 4      72
+    mouse_movement: [f32; 2], // 4 * 2  80
 }
 
-struct Engine{
+struct Engine {
     device: Arc<Device>,
     memory_allocator: StandardMemoryAllocator,
     queue: Arc<Queue>,
@@ -41,8 +55,8 @@ struct Engine{
 
 impl Engine {
     fn new() -> Engine {
-        use vulkano::VulkanLibrary;
         use vulkano::instance::{Instance, InstanceCreateInfo};
+        use vulkano::VulkanLibrary;
 
         let library = VulkanLibrary::new().expect("no local Vulkan library/DLL");
         let instance = Instance::new(
@@ -52,32 +66,52 @@ impl Engine {
                 ..Default::default()
             },
         )
-            .expect("failed to create instance");
+        .expect("failed to create instance");
 
         let mut physical_devices = instance
             .enumerate_physical_devices()
-            .expect("could not enumerate devices").peekable();
-            // .next()
-            // .expect("no devices available");
+            .expect("could not enumerate devices")
+            .peekable();
+        // .next()
+        // .expect("no devices available");
 
         // let physical_device_a = physical_devices.peek().expect("");
 
         let physical_device = physical_devices.peek().expect("").clone();
 
         let mut i = 0;
-        for dev in physical_devices{
+        for dev in physical_devices {
             println!("{} - {}", i, dev.properties().device_name);
             i += 1;
         }
 
         for family in physical_device.queue_family_properties() {
-            println!("Found a queue family with {:?} queue(s)", family.queue_count);
+            println!(
+                "Found a queue family with {:?} queue(s)",
+                family.queue_count
+            );
             let mut supported_flags: String = "".to_owned();
-            let all_flags = [QueueFlags::GRAPHICS, QueueFlags::COMPUTE, QueueFlags::TRANSFER, QueueFlags::SPARSE_BINDING,
-                QueueFlags::PROTECTED, QueueFlags::VIDEO_DECODE, QueueFlags::VIDEO_ENCODE, QueueFlags::OPTICAL_FLOW];
-            let all_flags_names = ["GRAPHICS", "COMPUTE", "TRANSFER", "SPARSE_BINDING",
-                "PROTECTED", "VIDEO_DECODE", "VIDEO_ENCODE", "OPTICAL_FLOW"];
-            for i in 0..all_flags.len(){
+            let all_flags = [
+                QueueFlags::GRAPHICS,
+                QueueFlags::COMPUTE,
+                QueueFlags::TRANSFER,
+                QueueFlags::SPARSE_BINDING,
+                QueueFlags::PROTECTED,
+                QueueFlags::VIDEO_DECODE,
+                QueueFlags::VIDEO_ENCODE,
+                QueueFlags::OPTICAL_FLOW,
+            ];
+            let all_flags_names = [
+                "GRAPHICS",
+                "COMPUTE",
+                "TRANSFER",
+                "SPARSE_BINDING",
+                "PROTECTED",
+                "VIDEO_DECODE",
+                "VIDEO_ENCODE",
+                "OPTICAL_FLOW",
+            ];
+            for i in 0..all_flags.len() {
                 if family.queue_flags.contains(all_flags[i]) {
                     supported_flags.push_str(all_flags_names[i]);
                     supported_flags.push(' ');
@@ -93,9 +127,12 @@ impl Engine {
             .iter()
             .enumerate()
             .position(|(_queue_family_index, queue_family_properties)| {
-                queue_family_properties.queue_flags.contains(QueueFlags::GRAPHICS)
+                queue_family_properties
+                    .queue_flags
+                    .contains(QueueFlags::GRAPHICS)
             })
-            .expect("couldn't find a graphical queue family") as u32;
+            .expect("couldn't find a graphical queue family")
+            as u32;
 
         use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo};
 
@@ -110,12 +147,11 @@ impl Engine {
                 ..Default::default()
             },
         )
-            .expect("failed to create device");
+        .expect("failed to create device");
 
         let queue = queues.next().unwrap();
 
         let memory_allocator = StandardMemoryAllocator::new_default(device.clone());
-
 
         let descriptor_set_allocator = StandardDescriptorSetAllocator::new(device.clone());
         let command_buffer_allocator = StandardCommandBufferAllocator::new(
@@ -123,20 +159,25 @@ impl Engine {
             StandardCommandBufferAllocatorCreateInfo::default(),
         );
 
-        Engine{
+        Engine {
             device,
             memory_allocator,
             queue,
             descriptor_set_allocator,
-            command_buffer_allocator
+            command_buffer_allocator,
         }
     }
 
-    pub fn create_buffer_from_iter<T, I>(&self, iter: I, buffer_usage: BufferUsage, memory_usage: MemoryUsage) -> Subbuffer<[T]>
-        where
-            T: BufferContents,
-            I: IntoIterator<Item = T>,
-            I::IntoIter: ExactSizeIterator,
+    pub fn create_buffer_from_iter<T, I>(
+        &self,
+        iter: I,
+        buffer_usage: BufferUsage,
+        memory_usage: MemoryUsage,
+    ) -> Subbuffer<[T]>
+    where
+        T: BufferContents,
+        I: IntoIterator<Item = T>,
+        I::IntoIter: ExactSizeIterator,
     {
         use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage};
         Buffer::from_iter(
@@ -151,15 +192,19 @@ impl Engine {
             },
             iter,
         )
-            .expect("failed to create buffer")
+        .expect("failed to create buffer")
     }
 
-
-    pub fn create_buffer_from_data<T>(&self, data: T, buffer_usage: BufferUsage, memory_usage: MemoryUsage) -> Subbuffer<T>
-        where
-            T: BufferContents,
+    pub fn create_buffer_from_data<T>(
+        &self,
+        data: T,
+        buffer_usage: BufferUsage,
+        memory_usage: MemoryUsage,
+    ) -> Subbuffer<T>
+    where
+        T: BufferContents,
     {
-        use vulkano::memory::allocator::{AllocationCreateInfo};
+        use vulkano::memory::allocator::AllocationCreateInfo;
         Buffer::from_data(
             &self.memory_allocator,
             BufferCreateInfo {
@@ -172,7 +217,7 @@ impl Engine {
             },
             data,
         )
-            .unwrap()
+        .unwrap()
     }
 
     pub fn create_pipeline(&self, shader: Arc<ShaderModule>) -> Arc<ComputePipeline> {
@@ -184,16 +229,17 @@ impl Engine {
             &(),
             None,
             |_| {},
-        ).expect("failed to create compute pipeline");
-
+        )
+        .expect("failed to create compute pipeline");
 
         return compute_pipeline;
-
     }
 
-    pub fn create_descriptor_set(&self, compute_pipeline: Arc<ComputePipeline>, buffers: impl IntoIterator<Item = WriteDescriptorSet>)
-        -> Arc<PersistentDescriptorSet<StandardDescriptorSetAlloc>> {
-
+    pub fn create_descriptor_set(
+        &self,
+        compute_pipeline: Arc<ComputePipeline>,
+        buffers: impl IntoIterator<Item = WriteDescriptorSet>,
+    ) -> Arc<PersistentDescriptorSet<StandardDescriptorSetAlloc>> {
         let pipeline_layout = compute_pipeline.layout();
         let descriptor_set_layouts = pipeline_layout.set_layouts();
 
@@ -204,40 +250,49 @@ impl Engine {
         PersistentDescriptorSet::new(
             &self.descriptor_set_allocator,
             descriptor_set_layout.clone(),
-            buffers
+            buffers,
         )
-            .unwrap()
+        .unwrap()
     }
 
-    fn create_command_buffer_builder(&self) -> AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>{
+    fn create_command_buffer_builder(&self) -> AutoCommandBufferBuilder<PrimaryAutoCommandBuffer> {
         AutoCommandBufferBuilder::primary(
             &self.command_buffer_allocator,
             self.queue.queue_family_index(),
             CommandBufferUsage::MultipleSubmit,
         )
-            .unwrap()
+        .unwrap()
     }
 
-    pub fn dispatch<Pc>(&mut self, descriptor_set: Arc<PersistentDescriptorSet>,
-                    compute_pipeline: Arc<ComputePipeline>, worker_count_1d: u32, push_constants: Pc) ->
-        FenceSignalFuture<CommandBufferExecFuture<NowFuture>>
-where
-    Pc: BufferContents,
+    pub fn dispatch<Pc>(
+        &mut self,
+        descriptor_set: Arc<PersistentDescriptorSet>,
+        compute_pipeline: Arc<ComputePipeline>,
+        worker_count_1d: u32,
+        push_constants: Pc,
+    ) -> FenceSignalFuture<CommandBufferExecFuture<NowFuture>>
+    where
+        Pc: BufferContents,
     {
         let work_group_counts = [worker_count_1d, 1, 1];
 
         let mut command_buffer = self.create_command_buffer_builder();
-            command_buffer.bind_pipeline_compute(compute_pipeline.clone())
-            .bind_descriptor_sets(PipelineBindPoint::Compute, compute_pipeline.layout().clone(), 0 as u32, descriptor_set,)
-                .push_constants(compute_pipeline.layout().clone(), 0, push_constants)
-                .dispatch(work_group_counts)
+        command_buffer
+            .bind_pipeline_compute(compute_pipeline.clone())
+            .bind_descriptor_sets(
+                PipelineBindPoint::Compute,
+                compute_pipeline.layout().clone(),
+                0 as u32,
+                descriptor_set,
+            )
+            .push_constants(compute_pipeline.layout().clone(), 0, push_constants)
+            .dispatch(work_group_counts)
             .unwrap();
 
         let command_buffer = command_buffer.build().unwrap();
 
         sync::now(self.device.clone())
-            .then_execute(self.queue.clone(),
-                          command_buffer)
+            .then_execute(self.queue.clone(), command_buffer)
             .unwrap()
             .then_signal_fence_and_flush()
             .unwrap()
@@ -247,8 +302,8 @@ where
 fn main() {
     let mut engine: Engine = Engine::new();
 
-    use vulkano::image::{ImageDimensions, StorageImage};
     use vulkano::format::Format;
+    use vulkano::image::{ImageDimensions, StorageImage};
 
     let image = StorageImage::new(
         &engine.memory_allocator,
@@ -260,16 +315,13 @@ fn main() {
         Format::R32G32B32A32_SFLOAT,
         Some(engine.queue.queue_family_index()),
     )
-        .unwrap();
+    .unwrap();
 
     use vulkano::image::view::ImageView;
 
     let view = ImageView::new_default(image.clone()).unwrap();
 
     // image.save("image.png").unwrap();
-
-
-
 
     mod cs {
         vulkano_shaders::shader! {
@@ -278,8 +330,8 @@ fn main() {
         }
     }
 
-    let compute_pipeline = engine.create_pipeline(cs::load(engine.device.clone())
-        .expect("failed to create shader module"));
+    let compute_pipeline = engine
+        .create_pipeline(cs::load(engine.device.clone()).expect("failed to create shader module"));
     let mut push_constants = cs::PushConstants {
         // end_color: self.end_color,
         // c: c.into(),
@@ -288,12 +340,10 @@ fn main() {
         // palette_size: self.palette_size,
         // max_iters: max_iters as i32,
         // is_julia: is_julia as u32,
-        a: 1 as i32
+        a: 1 as i32,
     };
 
-
-
-    let my_struct = ShaderObject{
+    let my_struct = ShaderObject {
         camera_position: [0.0, 0.0, 0.0, 0.0],
         camera_rotation: [0.0, 0.0, 0.0, 0.0],
         _PixelOffset: [0.0, 0.0],
@@ -307,42 +357,60 @@ fn main() {
         mouse_movement: [0.0, 0.0],
     };
 
-    let struct_buffer = engine.create_buffer_from_iter([my_struct.clone()],
-                                                       BufferUsage::STORAGE_BUFFER,
-                                                       MemoryUsage::Upload);
+    let struct_buffer = engine.create_buffer_from_iter(
+        [my_struct.clone()],
+        BufferUsage::STORAGE_BUFFER,
+        MemoryUsage::Upload,
+    );
 
-    let shader_data_buffer = engine.create_buffer_from_data(my_struct.clone(),
-                                                       BufferUsage::UNIFORM_BUFFER,
-                                                       MemoryUsage::Upload);
+    let shader_data_buffer = engine.create_buffer_from_data(
+        my_struct.clone(),
+        BufferUsage::UNIFORM_BUFFER,
+        MemoryUsage::Upload,
+    );
     let data_iter = 0..65536u32;
-    let data_buffer = engine.create_buffer_from_iter(data_iter,
-                                                     BufferUsage::STORAGE_BUFFER,
-                                                     MemoryUsage::Upload);
+    let data_buffer =
+        engine.create_buffer_from_iter(data_iter, BufferUsage::STORAGE_BUFFER, MemoryUsage::Upload);
 
     // let image_data_buffer = engine.create_buffer_from_iter((0..1024 * 1024 * 4).map(|_| 0u8),
     //                                                        BufferUsage::TRANSFER_DST,
     //                                                        MemoryUsage::Download);
 
-    let descriptor_set = engine.create_descriptor_set(compute_pipeline.clone(),
-                                                      [
-                                                          WriteDescriptorSet::buffer(0, data_buffer.clone()),
-                                                          WriteDescriptorSet::buffer(1, struct_buffer.clone()),
-                                                          WriteDescriptorSet::buffer(2, shader_data_buffer.clone()),
-                                                          WriteDescriptorSet::image_view(4, view.clone())
-                                                      ], // 0 is the binding
-                                                      );
-
-
+    let descriptor_set = engine.create_descriptor_set(
+        compute_pipeline.clone(),
+        [
+            WriteDescriptorSet::buffer(0, data_buffer.clone()),
+            WriteDescriptorSet::buffer(1, struct_buffer.clone()),
+            WriteDescriptorSet::buffer(2, shader_data_buffer.clone()),
+            WriteDescriptorSet::image_view(4, view.clone()),
+        ], // 0 is the binding
+    );
 
     push_constants.a = 5;
-    engine.dispatch(descriptor_set.clone(), compute_pipeline.clone(), 1024, push_constants).wait(None).unwrap();
+    engine
+        .dispatch(
+            descriptor_set.clone(),
+            compute_pipeline.clone(),
+            1024,
+            push_constants,
+        )
+        .wait(None)
+        .unwrap();
     let mut content = data_buffer.read().unwrap();
     for (n, val) in content.iter().enumerate() {
         assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32);
     }
     drop(content);
     push_constants.a = 10;
-    engine.dispatch(descriptor_set.clone(), compute_pipeline.clone(), 1024, push_constants).wait(None).unwrap();
+    engine
+        .dispatch(
+            descriptor_set.clone(),
+            compute_pipeline.clone(),
+            1024,
+            push_constants,
+        )
+        .wait(None)
+        .unwrap();
     let content = data_buffer.read().unwrap();
     for (n, val) in content.iter().enumerate() {
         assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32 * 15);
