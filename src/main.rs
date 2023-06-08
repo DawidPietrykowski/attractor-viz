@@ -15,7 +15,7 @@ use vulkano::device::{Device, Queue};
 use vulkano::device::physical::PhysicalDeviceType;
 use vulkano::memory::allocator::{MemoryUsage, StandardMemoryAllocator};
 use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint};
-use vulkano::shader::ShaderModule;
+use vulkano::shader::{ShaderInterface, ShaderModule};
 use vulkano_win::VkSurfaceBuild;
 use vulkano::sync;
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
@@ -24,7 +24,32 @@ use winit::event::Event::WindowEvent;
 use winit::event_loop::EventLoop;
 use winit::window::Window;
 use vulkano::image::ImageUsage;
-use vulkano::swapchain::{Swapchain, SwapchainCreateInfo};
+use vulkano::swapchain::{Surface, Swapchain, SwapchainCreateInfo, SwapchainCreationError};
+use vulkano::render_pass::RenderPass;
+use vulkano::image::view::ImageView;
+use vulkano::image::SwapchainImage;
+use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo};
+use vulkano::pipeline::graphics::input_assembly::InputAssemblyState;
+use vulkano::pipeline::graphics::vertex_input::{BuffersDefinition, VertexBufferDescription, VertexBuffersCollection, VertexDefinition, VertexInputState};
+use vulkano::pipeline::graphics::viewport::{Viewport, ViewportState};
+use vulkano::pipeline::GraphicsPipeline;
+use vulkano::render_pass::Subpass;
+// use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
+use vulkano::memory::allocator::AllocationCreateInfo;
+use vulkano::pipeline::graphics::vertex_input::Vertex;
+use vulkano::command_buffer::{
+    SubpassContents,
+    RenderPassBeginInfo,
+};
+
+
+#[derive(BufferContents, Vertex)]
+#[repr(C)]
+struct MyVertex {
+    #[format(R32G32_SFLOAT)]
+    position: [f32; 2],
+}
+
 
 #[derive(BufferContents, Clone, Copy)]
 #[repr(C)]
@@ -52,14 +77,18 @@ struct ShaderObject {
     mouse_movement: [f32; 2], // 4 * 2  80
 }
 
+
+
 struct Engine {
     device: Arc<Device>,
     memory_allocator: StandardMemoryAllocator,
     queue: Arc<Queue>,
     descriptor_set_allocator: StandardDescriptorSetAllocator,
     command_buffer_allocator: StandardCommandBufferAllocator,
-    // surface: Arc<Surface>,
-    event_loop: EventLoop<()>
+    surface: Arc<Surface>,
+    event_loop: EventLoop<()>,
+    swapchain: Arc<Swapchain>,
+    swapchainimages: Vec<Arc<SwapchainImage>>
 }
 
 impl Engine {
@@ -227,7 +256,7 @@ impl Engine {
 
         use vulkano::image::ImageUsage;
 
-        let (swapchain, images) = Swapchain::new(
+        let (swapchain, swapchainimages) = Swapchain::new(
             device.clone(),
             surface.clone(),
             SwapchainCreateInfo {
@@ -247,7 +276,10 @@ impl Engine {
             queue,
             descriptor_set_allocator,
             command_buffer_allocator,
-            event_loop
+            surface,
+            event_loop,
+            swapchain,
+            swapchainimages
         }
     }
 
@@ -380,6 +412,105 @@ impl Engine {
             .then_signal_fence_and_flush()
             .unwrap()
     }
+
+
+    pub fn get_render_pass(&self) -> Arc<RenderPass> {
+        vulkano::single_pass_renderpass!(
+        self.device.clone(),
+        attachments: {
+            color: {
+                load: Clear,
+                store: Store,
+                format: self.swapchain.image_format(), // set the format the same as the swapchain
+                samples: 1,
+            },
+        },
+        pass: {
+            color: [color],
+            depth_stencil: {},
+        },
+    )
+            .unwrap()
+    }
+
+
+    pub fn get_framebuffers(&self,
+        images: &[Arc<SwapchainImage>],
+        render_pass: &Arc<RenderPass>,
+    ) -> Vec<Arc<Framebuffer>> {
+        images
+            .iter()
+            .map(|image| {
+                let view = ImageView::new_default(image.clone()).unwrap();
+                Framebuffer::new(
+                    render_pass.clone(),
+                    FramebufferCreateInfo {
+                        attachments: vec![view],
+                        ..Default::default()
+                    },
+                )
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    }
+
+    pub fn get_graphics_pipeline(
+        &self,
+        vs: Arc<ShaderModule>,
+        fs: Arc<ShaderModule>,
+        render_pass: Arc<RenderPass>,
+        viewport: Viewport,
+    ) -> Arc<GraphicsPipeline> {
+        GraphicsPipeline::start()
+            .vertex_input_state(MyVertex::per_vertex())
+            .vertex_shader(vs.entry_point("main").unwrap(), ())
+            .input_assembly_state(InputAssemblyState::new())
+            .viewport_state(ViewportState::viewport_fixed_scissor_irrelevant([viewport]))
+            .fragment_shader(fs.entry_point("main").unwrap(), ())
+            .render_pass(Subpass::from(render_pass, 0).unwrap())
+            .build(self.device.clone())
+            .unwrap()
+    }
+
+    // pub fn get_command_buffers(
+    //     &self,
+    //     pipeline: &Arc<GraphicsPipeline>,
+    //     framebuffers: &Vec<Arc<Framebuffer>>,
+    //     vertex_buffer: &Arc<Subbuffer<[MyVertex]>>)
+    //     -> Vec<Arc<PrimaryAutoCommandBuffer>> {
+    //     framebuffers
+    //         .iter()
+    //         .map(|framebuffer| {
+    //         //     let mut builder = AutoCommandBufferBuilder::primary(
+    //         //         self.device.clone(),
+    //         //         self.queue.queue_family_index(),
+    //         //         CommandBufferUsage::MultipleSubmit, // don't forget to write the correct buffer usage
+    //         //     )
+    //         //         .unwrap();
+    //
+    //             let mut builder = self.create_command_buffer_builder();
+    //
+    //             builder
+    //                 .begin_render_pass(
+    //                     RenderPassBeginInfo {
+    //                         clear_values: vec![Some([0.1, 0.1, 0.1, 1.0].into())],
+    //                         ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
+    //                     },
+    //                     SubpassContents::Inline,
+    //                 )
+    //                 .unwrap()
+    //                 .bind_pipeline_graphics(pipeline.clone())
+    //                 .bind_vertex_buffers(0,  vertex_buffer.clone())
+    //                 .draw(vertex_buffer.len() as u32, 1, 0, 0)
+    //                 .unwrap()
+    //                 .end_render_pass()
+    //                 .unwrap();
+    //
+    //             Arc::new(builder.build().unwrap())
+    //         })
+    //         .collect()
+    // }
+
 }
 
 fn main() {
@@ -501,18 +632,203 @@ fn main() {
 
     println!("Everything succeeded!");
 
+    let render_pass = engine.get_render_pass();
+    use vulkano::pipeline::graphics::input_assembly::InputAssemblyState;
+    use vulkano::pipeline::graphics::vertex_input::BuffersDefinition;
+    use vulkano::pipeline::graphics::viewport::{Viewport, ViewportState};
+    let mut viewport = Viewport {
+        origin: [0.0, 0.0],
+        dimensions: engine.surface.object().unwrap().downcast_ref::<Window>().unwrap().inner_size().into(),
+        depth_range: 0.0..1.0,
+    };
+
     use winit::event::{Event, WindowEvent};
     use winit::event_loop::ControlFlow;
 
-    engine.event_loop.run(|event, _, control_flow| {
-        match event {
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => {
-                *control_flow = ControlFlow::Exit;
-            },
-            _ => ()
+    mod vs {
+        vulkano_shaders::shader! {
+        ty: "vertex",
+        src: "
+            #version 460
+
+            layout(location = 0) in vec2 position;
+
+            void main() {
+                gl_Position = vec4(position, 0.0, 1.0);
+            }
+        ",
+    }
+    }
+
+    mod fs {
+        vulkano_shaders::shader! {
+        ty: "fragment",
+        src: "
+            #version 460
+
+            layout(location = 0) out vec4 f_color;
+
+            void main() {
+                f_color = vec4(1.0, 0.0, 0.0, 1.0);
+            }
+        ",
+    }
+    }
+
+    let vertex1 = MyVertex {
+        position: [-0.5, -0.5],
+    };
+    let vertex2 = MyVertex {
+        position: [0.0, 0.5],
+    };
+    let vertex3 = MyVertex {
+        position: [0.5, -0.25],
+    };
+
+    let vertex_buffer = engine.create_buffer_from_iter(
+        vec![vertex1, vertex2, vertex3],
+        BufferUsage::VERTEX_BUFFER,
+        MemoryUsage::Upload
+    );
+
+    let vs = vs::load(engine.device.clone()).expect("failed to create shader module");
+    let fs = fs::load(engine.device.clone()).expect("failed to create shader module");
+
+    let graphics_pipeline = engine.get_graphics_pipeline(vs, fs, engine.get_render_pass(), viewport);
+
+    // let images: [Arc<StorageImage>] = [];
+
+    let framebuffers = engine.get_framebuffers(engine.swapchainimages.as_slice(), &render_pass);
+
+    // let vertex_bengine.create_command_buffer_builder();
+    // let mut command_buffers = engine.get_command_buffers(
+    //     &graphics_pipeline,
+    //     &framebuffers,
+    //     &Arc::new(vertex_buffer).clone(),
+    // );
+    //
+
+    let mut command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>> = framebuffers
+        .iter()
+        .map(|framebuffer| {
+            //     let mut builder = AutoCommandBufferBuilder::primary(
+            //         self.device.clone(),
+            //         self.queue.queue_family_index(),
+            //         CommandBufferUsage::MultipleSubmit, // don't forget to write the correct buffer usage
+            //     )
+            //         .unwrap();
+
+            let mut builder = engine.create_command_buffer_builder();
+
+            builder
+                .begin_render_pass(
+                    RenderPassBeginInfo {
+                        clear_values: vec![Some([0.1, 0.1, 0.1, 1.0].into())],
+                        ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
+                    },
+                    SubpassContents::Inline,
+                )
+                .unwrap()
+                .bind_pipeline_graphics(graphics_pipeline.clone())
+                .bind_vertex_buffers(0,  vertex_buffer.clone())
+                .draw(vertex_buffer.len() as u32, 1, 0, 0)
+                .unwrap()
+                .end_render_pass()
+                .unwrap();
+
+            Arc::new(builder.build().unwrap())
+        })
+        .collect();
+
+    // use winit::event::{Event, WindowEvent};
+    // use winit::event_loop::ControlFlow;
+
+    let mut window_resized = false;
+    let mut recreate_swapchain = false;
+
+    engine.event_loop.run(move |event, _, control_flow| match event {
+        Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } => {
+            *control_flow = ControlFlow::Exit;
         }
+        Event::WindowEvent {
+            event: WindowEvent::Resized(_),
+            ..
+        } => {
+            window_resized = true;
+        }
+        Event::MainEventsCleared => {}
+        Event::RedrawEventsCleared => {
+            if recreate_swapchain {
+                recreate_swapchain = false;
+
+                let new_dimensions = engine.surface.object().unwrap().downcast_ref::<Window>().unwrap().inner_size();
+
+                let (new_swapchain, new_images) = match engine.swapchain.recreate(SwapchainCreateInfo {
+                    image_extent: new_dimensions.into(), // here, "image_extend" will correspond to the window dimensions
+                    ..(engine.swapchain.create_info())
+                }) {
+                    Ok(r) => r,
+                    // This error tends to happen when the user is manually resizing the window.
+                    // Simply restarting the loop is the easiest way to fix this issue.
+                    Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return,
+                    Err(e) => panic!("failed to recreate swapchain: {e}"),
+                };
+                engine.swapchain = new_swapchain;
+                let new_framebuffers = engine.get_framebuffers(&new_images, &render_pass);
+
+                if window_resized {
+                    window_resized = false;
+
+                    viewport.dimensions = new_dimensions.into();
+                    let new_pipeline = engine.get_graphics_pipeline(
+                        vs.clone(),
+                        fs.clone(),
+                        render_pass.clone(),
+                        viewport.clone(),
+                    );
+
+
+                    let mut command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>> = new_framebuffers
+                        .iter()
+                        .map(|framebuffer| {
+                            //     let mut builder = AutoCommandBufferBuilder::primary(
+                            //         self.device.clone(),
+                            //         self.queue.queue_family_index(),
+                            //         CommandBufferUsage::MultipleSubmit, // don't forget to write the correct buffer usage
+                            //     )
+                            //         .unwrap();
+
+                            let mut builder = engine.create_command_buffer_builder();
+
+                            builder
+                                .begin_render_pass(
+                                    RenderPassBeginInfo {
+                                        clear_values: vec![Some([0.1, 0.1, 0.1, 1.0].into())],
+                                        ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
+                                    },
+                                    SubpassContents::Inline,
+                                )
+                                .unwrap()
+                                .bind_pipeline_graphics(new_pipeline.clone())
+                                .bind_vertex_buffers(0,  vertex_buffer.clone())
+                                .draw(vertex_buffer.len() as u32, 1, 0, 0)
+                                .unwrap()
+                                .end_render_pass()
+                                .unwrap();
+
+                            Arc::new(builder.build().unwrap())
+                        })
+                        .collect();
+
+
+
+                }
+            }
+        }
+        _ => (),
+
     });
 }
