@@ -12,12 +12,19 @@ use vulkano::descriptor_set::allocator::{
 };
 use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
 use vulkano::device::{Device, Queue};
+use vulkano::device::physical::PhysicalDeviceType;
 use vulkano::memory::allocator::{MemoryUsage, StandardMemoryAllocator};
 use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint};
 use vulkano::shader::ShaderModule;
+use vulkano_win::VkSurfaceBuild;
 use vulkano::sync;
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::GpuFuture;
+use winit::event::Event::WindowEvent;
+use winit::event_loop::EventLoop;
+use winit::window::Window;
+use vulkano::image::ImageUsage;
+use vulkano::swapchain::{Swapchain, SwapchainCreateInfo};
 
 #[derive(BufferContents, Clone, Copy)]
 #[repr(C)]
@@ -51,6 +58,8 @@ struct Engine {
     queue: Arc<Queue>,
     descriptor_set_allocator: StandardDescriptorSetAllocator,
     command_buffer_allocator: StandardCommandBufferAllocator,
+    // surface: Arc<Surface>,
+    event_loop: EventLoop<()>
 }
 
 impl Engine {
@@ -59,10 +68,12 @@ impl Engine {
         use vulkano::VulkanLibrary;
 
         let library = VulkanLibrary::new().expect("no local Vulkan library/DLL");
+        let required_extensions = vulkano_win::required_extensions(&library);
         let instance = Instance::new(
             library,
             InstanceCreateInfo {
                 enumerate_portability: true,
+                enabled_extensions: required_extensions,
                 ..Default::default()
             },
         )
@@ -77,10 +88,58 @@ impl Engine {
 
         // let physical_device_a = physical_devices.peek().expect("");
 
-        let physical_device = physical_devices.peek().expect("").clone();
+
+        use vulkano_win::VkSurfaceBuild;
+        use winit::event_loop::{EventLoop};
+        use winit::window::{WindowBuilder};
+
+        let event_loop = EventLoop::new();  // ignore this for now
+        let surface = WindowBuilder::new()
+            .build_vk_surface(&event_loop, instance.clone())
+            .unwrap();
+
+        use vulkano::device::DeviceExtensions;
+
+        let device_extensions = DeviceExtensions {
+            khr_swapchain: true,
+            ..DeviceExtensions::empty()
+        };
+
+        let (physical_device, queue_family_index) = physical_devices
+        .filter(|p| p.supported_extensions().contains(&device_extensions))
+        .filter_map(|p| {
+            p.queue_family_properties()
+                .iter()
+                .enumerate()
+                // Find the first first queue family that is suitable.
+                // If none is found, `None` is returned to `filter_map`,
+                // which disqualifies this physical device.
+                .position(|(i, q)| {
+                    q.queue_flags.contains(QueueFlags::GRAPHICS)
+                        && p.surface_support(i as u32, &surface).unwrap_or(false)
+                })
+                .map(|q| (p, q as u32))
+        })
+        .min_by_key(|(p, _)| match p.properties().device_type {
+            PhysicalDeviceType::DiscreteGpu => 0,
+            PhysicalDeviceType::IntegratedGpu => 1,
+            PhysicalDeviceType::VirtualGpu => 2,
+            PhysicalDeviceType::Cpu => 3,
+
+            // Note that there exists `PhysicalDeviceType::Other`, however,
+            // `PhysicalDeviceType` is a non-exhaustive enum. Thus, one should
+            // match wildcard `_` to catch all unknown device types.
+            _ => 4,
+        })
+        .expect("no device available");
+
+        // let physical_device = physical_devices.peek().expect("").clone();
 
         let mut i = 0;
-        for dev in physical_devices {
+        for dev in instance
+            .enumerate_physical_devices()
+            .expect("could not enumerate devices")
+        {
             println!("{} - {}", i, dev.properties().device_name);
             i += 1;
         }
@@ -121,19 +180,6 @@ impl Engine {
         }
 
         use vulkano::device::QueueFlags;
-
-        let queue_family_index = physical_device
-            .queue_family_properties()
-            .iter()
-            .enumerate()
-            .position(|(_queue_family_index, queue_family_properties)| {
-                queue_family_properties
-                    .queue_flags
-                    .contains(QueueFlags::GRAPHICS)
-            })
-            .expect("couldn't find a graphical queue family")
-            as u32;
-
         use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo};
 
         let (device, mut queues) = Device::new(
@@ -144,6 +190,7 @@ impl Engine {
                     queue_family_index,
                     ..Default::default()
                 }],
+                enabled_extensions: device_extensions,
                 ..Default::default()
             },
         )
@@ -159,12 +206,48 @@ impl Engine {
             StandardCommandBufferAllocatorCreateInfo::default(),
         );
 
+        use vulkano::swapchain::{
+            self, AcquireError, Swapchain, SwapchainCreateInfo, SwapchainCreationError,
+            SwapchainPresentInfo,
+        };
+
+        let caps = device.physical_device()
+            .surface_capabilities(&surface, Default::default())
+            .expect("failed to get surface capabilities");
+
+        let window = surface.object().unwrap().downcast_ref::<Window>().unwrap();
+        let dimensions = window.inner_size();
+        let composite_alpha = caps.supported_composite_alpha.into_iter().next().unwrap();
+        let image_format = Some(
+            device.physical_device()
+                .surface_formats(&surface, Default::default())
+                .unwrap()[0]
+                .0,
+        );
+
+        use vulkano::image::ImageUsage;
+
+        let (swapchain, images) = Swapchain::new(
+            device.clone(),
+            surface.clone(),
+            SwapchainCreateInfo {
+                min_image_count: caps.min_image_count + 1, // How many buffers to use in the swapchain
+                image_format,
+                image_extent: dimensions.into(),
+                image_usage: ImageUsage::COLOR_ATTACHMENT, // What the images are going to be used for
+                composite_alpha,
+                ..Default::default()
+            },
+        )
+            .unwrap();
+
         Engine {
             device,
             memory_allocator,
             queue,
             descriptor_set_allocator,
             command_buffer_allocator,
+            event_loop
         }
     }
 
@@ -417,4 +500,19 @@ fn main() {
     }
 
     println!("Everything succeeded!");
+
+    use winit::event::{Event, WindowEvent};
+    use winit::event_loop::ControlFlow;
+
+    engine.event_loop.run(|event, _, control_flow| {
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *control_flow = ControlFlow::Exit;
+            },
+            _ => ()
+        }
+    });
 }
