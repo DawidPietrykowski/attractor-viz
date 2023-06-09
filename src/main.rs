@@ -517,7 +517,7 @@ impl Engine {
     }
 
     pub fn run_event_loop(mut self,
-                          command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>>,
+                          mut command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>>,
                           framebuffers: Vec<Arc<Framebuffer>>,
                           graphics_pipeline: Arc<GraphicsPipeline>,
                           vertex_buffer: Subbuffer<[MyVertex]>,
@@ -610,7 +610,7 @@ impl Engine {
                                 viewport.clone(),
                             );
 
-                            let mut command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>> = new_framebuffers
+                            command_buffers = new_framebuffers
                                 .iter()
                                 .map(|framebuffer| {
                                     //     let mut builder = AutoCommandBufferBuilder::primary(
@@ -698,73 +698,6 @@ impl Engine {
                     };
 
                     previous_fence_i = image_i;
-                }
-                Event::RedrawEventsCleared => {
-                    ///*
-                    if recreate_swapchain {
-                        recreate_swapchain = false;
-
-                        let new_dimensions = self.surface.object().unwrap().downcast_ref::<Window>().unwrap().inner_size();
-
-                        let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
-                            image_extent: new_dimensions.into(), // here, "image_extend" will correspond to the window dimensions
-                            ..(self.swapchain.create_info())
-                        }) {
-                            Ok(r) => r,
-                            // This error tends to happen when the user is manually resizing the window.
-                            // Simply restarting the loop is the easiest way to fix this issue.
-                            Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return,
-                            Err(e) => panic!("failed to recreate swapchain: {e}"),
-                        };
-                        self.swapchain = new_swapchain;
-                        let new_framebuffers = get_framebuffers(&new_images, &render_pass);
-
-                        if window_resized {
-                            window_resized = false;
-
-                            viewport.dimensions = new_dimensions.into();
-                            let new_pipeline = self.get_graphics_pipeline(
-                                vs.clone(),
-                                fs.clone(),
-                                render_pass.clone(),
-                                viewport.clone(),
-                            );
-
-
-                            let mut command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>> = new_framebuffers
-                                .iter()
-                                .map(|framebuffer| {
-                                    //     let mut builder = AutoCommandBufferBuilder::primary(
-                                    //         self.device.clone(),
-                                    //         self.queue.queue_family_index(),
-                                    //         CommandBufferUsage::MultipleSubmit, // don't forget to write the correct buffer usage
-                                    //     )
-                                    //         .unwrap();
-
-                                    let mut builder = self.create_command_buffer_builder();
-
-                                    builder
-                                        .begin_render_pass(
-                                            RenderPassBeginInfo {
-                                                clear_values: vec![Some([0.1, 0.1, 0.1, 1.0].into())],
-                                                ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
-                                            },
-                                            SubpassContents::Inline,
-                                        )
-                                        .unwrap()
-                                        .bind_pipeline_graphics(new_pipeline.clone())
-                                        .bind_vertex_buffers(0, vertex_buffer.clone())
-                                        .draw(vertex_buffer.len() as u32, 1, 0, 0)
-                                        .unwrap()
-                                        .end_render_pass()
-                                        .unwrap();
-
-                                    Arc::new(builder.build().unwrap())
-                                })
-                                .collect();
-                        }
-                    }
-                    //*/
                 }
                 _ => (),
             }
@@ -930,7 +863,7 @@ fn main() {
             layout(location = 0) out vec4 f_color;
 
             void main() {
-                f_color = vec4(1.0, 0.0, 0.0, 1.0);
+                f_color = vec4(1.0, 1.0, 0.0, 1.0);
             }
         ",
     }
