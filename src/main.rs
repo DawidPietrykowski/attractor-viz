@@ -19,12 +19,12 @@ use vulkano::shader::{ShaderInterface, ShaderModule};
 use vulkano_win::VkSurfaceBuild;
 use vulkano::sync;
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
-use vulkano::sync::GpuFuture;
+use vulkano::sync::{FlushError, GpuFuture};
 use winit::event::Event::WindowEvent;
 use winit::event_loop::EventLoop;
 use winit::window::Window;
 use vulkano::image::ImageUsage;
-use vulkano::swapchain::{Surface, Swapchain, SwapchainCreateInfo, SwapchainCreationError};
+use vulkano::swapchain::{AcquireError, Surface, Swapchain, SwapchainCreateInfo, SwapchainCreationError, SwapchainPresentInfo};
 use vulkano::render_pass::RenderPass;
 use vulkano::image::view::ImageView;
 use vulkano::image::SwapchainImage;
@@ -544,6 +544,9 @@ impl Engine {
         });
 
          */
+        let frames_in_flight = self.swapchainimages.len();
+        let mut fences: Vec<Option<Arc<FenceSignalFuture<_>>>> = vec![None; frames_in_flight];
+        let mut previous_fence_i = 0;
 
         self.event_loop.take().unwrap().run(move |event, _, cf| {
             match event {
@@ -579,7 +582,123 @@ impl Engine {
                         let new_framebuffers = get_framebuffers(&new_images, &render_pass);
                     }
                 }
-                Event::MainEventsCleared => {}
+                Event::MainEventsCleared => {
+                    if window_resized || recreate_swapchain {
+                        recreate_swapchain = false;
+
+                        let new_dimensions = self.surface.object().unwrap().downcast_ref::<Window>().unwrap().inner_size();
+
+                        let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
+                            image_extent: new_dimensions.into(),
+                            ..self.swapchain.create_info()
+                        }) {
+                            Ok(r) => r,
+                            Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return,
+                            Err(e) => panic!("failed to recreate swapchain: {e}"),
+                        };
+                        self.swapchain = new_swapchain;
+                        let new_framebuffers = get_framebuffers(&new_images, &render_pass);
+
+                        if window_resized {
+                            window_resized = false;
+
+                            viewport.dimensions = new_dimensions.into();
+                            let new_pipeline = self.get_graphics_pipeline(
+                                vs.clone(),
+                                fs.clone(),
+                                render_pass.clone(),
+                                viewport.clone(),
+                            );
+
+                            let mut command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>> = new_framebuffers
+                                .iter()
+                                .map(|framebuffer| {
+                                    //     let mut builder = AutoCommandBufferBuilder::primary(
+                                    //         self.device.clone(),
+                                    //         self.queue.queue_family_index(),
+                                    //         CommandBufferUsage::MultipleSubmit, // don't forget to write the correct buffer usage
+                                    //     )
+                                    //         .unwrap();
+
+                                    let mut builder = self.create_command_buffer_builder();
+
+                                    builder
+                                        .begin_render_pass(
+                                            RenderPassBeginInfo {
+                                                clear_values: vec![Some([0.1, 0.1, 0.1, 1.0].into())],
+                                                ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
+                                            },
+                                            SubpassContents::Inline,
+                                        )
+                                        .unwrap()
+                                        .bind_pipeline_graphics(new_pipeline.clone())
+                                        .bind_vertex_buffers(0, vertex_buffer.clone())
+                                        .draw(vertex_buffer.len() as u32, 1, 0, 0)
+                                        .unwrap()
+                                        .end_render_pass()
+                                        .unwrap();
+
+                                    Arc::new(builder.build().unwrap())
+                                })
+                                .collect();
+                        }
+                    }
+
+                    let (image_i, suboptimal, acquire_future) =
+                        match vulkano::swapchain::acquire_next_image(self.swapchain.clone(), None) {
+                            Ok(r) => r,
+                            Err(AcquireError::OutOfDate) => {
+                                recreate_swapchain = true;
+                                return;
+                            }
+                            Err(e) => panic!("failed to acquire next image: {e}"),
+                        };
+
+                    if suboptimal {
+                        recreate_swapchain = true;
+                    }
+
+                    // wait for the fence related to this image to finish (normally this would be the oldest fence)
+                    if let Some(image_fence) = &fences[image_i as usize] {
+                        image_fence.wait(None).unwrap();
+                    }
+
+                    let previous_future = match fences[previous_fence_i as usize].clone() {
+                        // Create a NowFuture
+                        None => {
+                            let mut now = sync::now(self.device.clone());
+                            now.cleanup_finished();
+
+                            now.boxed()
+                        }
+                        // Use the existing FenceSignalFuture
+                        Some(fence) => fence.boxed(),
+                    };
+
+                    let future = previous_future
+                        .join(acquire_future)
+                        .then_execute(self.queue.clone(), command_buffers[image_i as usize].clone())
+                        .unwrap()
+                        .then_swapchain_present(
+                            self.queue.clone(),
+                            SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_i),
+                        )
+                        .then_signal_fence_and_flush();
+
+                    fences[image_i as usize] = match future {
+                        Ok(value) => Some(Arc::new(value)),
+                        Err(FlushError::OutOfDate) => {
+                            recreate_swapchain = true;
+                            None
+                        }
+                        Err(e) => {
+                            println!("failed to flush future: {e}");
+                            None
+                        }
+                    };
+
+                    previous_fence_i = image_i;
+                }
                 Event::RedrawEventsCleared => {
                     ///*
                     if recreate_swapchain {
