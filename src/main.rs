@@ -41,6 +41,7 @@ use vulkano::command_buffer::{
     SubpassContents,
     RenderPassBeginInfo,
 };
+use winit::platform::run_return::EventLoopExtRunReturn;
 
 
 #[derive(BufferContents, Vertex)]
@@ -78,6 +79,25 @@ struct ShaderObject {
 }
 
 
+pub fn get_framebuffers(
+    images: &[Arc<SwapchainImage>],
+    render_pass: &Arc<RenderPass>,
+) -> Vec<Arc<Framebuffer>> {
+    images
+        .iter()
+        .map(|image| {
+            let view = ImageView::new_default(image.clone()).unwrap();
+            Framebuffer::new(
+                render_pass.clone(),
+                FramebufferCreateInfo {
+                    attachments: vec![view],
+                    ..Default::default()
+                },
+            )
+                .unwrap()
+        })
+        .collect::<Vec<_>>()
+}
 
 struct Engine {
     device: Arc<Device>,
@@ -86,7 +106,7 @@ struct Engine {
     descriptor_set_allocator: StandardDescriptorSetAllocator,
     command_buffer_allocator: StandardCommandBufferAllocator,
     surface: Arc<Surface>,
-    event_loop: EventLoop<()>,
+    event_loop: Option<EventLoop<()>>,
     swapchain: Arc<Swapchain>,
     swapchainimages: Vec<Arc<SwapchainImage>>
 }
@@ -277,7 +297,7 @@ impl Engine {
             descriptor_set_allocator,
             command_buffer_allocator,
             surface,
-            event_loop,
+            event_loop: Some(event_loop),
             swapchain,
             swapchainimages
         }
@@ -434,25 +454,6 @@ impl Engine {
     }
 
 
-    pub fn get_framebuffers(&self,
-        images: &[Arc<SwapchainImage>],
-        render_pass: &Arc<RenderPass>,
-    ) -> Vec<Arc<Framebuffer>> {
-        images
-            .iter()
-            .map(|image| {
-                let view = ImageView::new_default(image.clone()).unwrap();
-                Framebuffer::new(
-                    render_pass.clone(),
-                    FramebufferCreateInfo {
-                        attachments: vec![view],
-                        ..Default::default()
-                    },
-                )
-                    .unwrap()
-            })
-            .collect::<Vec<_>>()
-    }
 
     pub fn get_graphics_pipeline(
         &self,
@@ -511,6 +512,147 @@ impl Engine {
     //         .collect()
     // }
 
+    pub fn set_swapchain(&mut self, new_swapchain: Arc<Swapchain>){
+        self.swapchain = new_swapchain;
+    }
+
+    pub fn run_event_loop(mut self,
+                          command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>>,
+                          framebuffers: Vec<Arc<Framebuffer>>,
+                          graphics_pipeline: Arc<GraphicsPipeline>,
+                          vertex_buffer: Subbuffer<[MyVertex]>,
+                          render_pass: Arc<RenderPass>,
+                          mut viewport: Viewport,
+                          vs: Arc<ShaderModule>,
+                          fs: Arc<ShaderModule>
+    ){
+
+        use winit::event::{Event, WindowEvent};
+        use winit::event_loop::ControlFlow;
+
+        let mut window_resized = false;
+        let mut recreate_swapchain = false;
+
+
+        /*
+        self.event_loop.run(move |event, _, next_control_flow| {
+            *next_control_flow = ControlFlow::Poll;
+            if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = event {
+                *next_control_flow = ControlFlow::Exit;
+                return;
+            }
+        });
+
+         */
+
+        self.event_loop.take().unwrap().run(move |event, _, cf| {
+            match event {
+                Event::WindowEvent {
+                    event: WindowEvent::CloseRequested,
+                    ..
+                } => {
+                    *cf = ControlFlow::Exit;
+                }
+                Event::WindowEvent {
+                    event: WindowEvent::Resized(_),
+                    ..
+                } => {
+                    window_resized = true;
+                }
+                Event::RedrawEventsCleared => {
+                    if recreate_swapchain {
+                        recreate_swapchain = false;
+
+                        let new_dimensions = self.surface.object().unwrap().downcast_ref::<Window>().unwrap().inner_size();
+
+                        let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
+                            image_extent: new_dimensions.into(), // here, "image_extend" will correspond to the window dimensions
+                            ..self.swapchain.create_info()
+                        }) {
+                            Ok(r) => r,
+                            // This error tends to happen when the user is manually resizing the window.
+                            // Simply restarting the loop is the easiest way to fix this issue.
+                            Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return,
+                            Err(e) => panic!("failed to recreate swapchain: {e}"),
+                        };
+                        self.swapchain = new_swapchain;
+                        let new_framebuffers = get_framebuffers(&new_images, &render_pass);
+                    }
+                }
+                Event::MainEventsCleared => {}
+                Event::RedrawEventsCleared => {
+                    ///*
+                    if recreate_swapchain {
+                        recreate_swapchain = false;
+
+                        let new_dimensions = self.surface.object().unwrap().downcast_ref::<Window>().unwrap().inner_size();
+
+                        let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
+                            image_extent: new_dimensions.into(), // here, "image_extend" will correspond to the window dimensions
+                            ..(self.swapchain.create_info())
+                        }) {
+                            Ok(r) => r,
+                            // This error tends to happen when the user is manually resizing the window.
+                            // Simply restarting the loop is the easiest way to fix this issue.
+                            Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return,
+                            Err(e) => panic!("failed to recreate swapchain: {e}"),
+                        };
+                        self.swapchain = new_swapchain;
+                        let new_framebuffers = get_framebuffers(&new_images, &render_pass);
+
+                        if window_resized {
+                            window_resized = false;
+
+                            viewport.dimensions = new_dimensions.into();
+                            let new_pipeline = self.get_graphics_pipeline(
+                                vs.clone(),
+                                fs.clone(),
+                                render_pass.clone(),
+                                viewport.clone(),
+                            );
+
+
+                            let mut command_buffers: Vec<Arc<PrimaryAutoCommandBuffer>> = new_framebuffers
+                                .iter()
+                                .map(|framebuffer| {
+                                    //     let mut builder = AutoCommandBufferBuilder::primary(
+                                    //         self.device.clone(),
+                                    //         self.queue.queue_family_index(),
+                                    //         CommandBufferUsage::MultipleSubmit, // don't forget to write the correct buffer usage
+                                    //     )
+                                    //         .unwrap();
+
+                                    let mut builder = self.create_command_buffer_builder();
+
+                                    builder
+                                        .begin_render_pass(
+                                            RenderPassBeginInfo {
+                                                clear_values: vec![Some([0.1, 0.1, 0.1, 1.0].into())],
+                                                ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
+                                            },
+                                            SubpassContents::Inline,
+                                        )
+                                        .unwrap()
+                                        .bind_pipeline_graphics(new_pipeline.clone())
+                                        .bind_vertex_buffers(0, vertex_buffer.clone())
+                                        .draw(vertex_buffer.len() as u32, 1, 0, 0)
+                                        .unwrap()
+                                        .end_render_pass()
+                                        .unwrap();
+
+                                    Arc::new(builder.build().unwrap())
+                                })
+                                .collect();
+                        }
+                    }
+                    //*/
+                }
+                _ => (),
+            }
+        });
+
+    }
+
 }
 
 fn main() {
@@ -529,7 +671,7 @@ fn main() {
         Format::R32G32B32A32_SFLOAT,
         Some(engine.queue.queue_family_index()),
     )
-    .unwrap();
+        .unwrap();
 
     use vulkano::image::view::ImageView;
 
@@ -694,11 +836,11 @@ fn main() {
     let vs = vs::load(engine.device.clone()).expect("failed to create shader module");
     let fs = fs::load(engine.device.clone()).expect("failed to create shader module");
 
-    let graphics_pipeline = engine.get_graphics_pipeline(vs, fs, engine.get_render_pass(), viewport);
+    let graphics_pipeline = engine.get_graphics_pipeline(vs.clone(), fs.clone(), engine.get_render_pass(), viewport.clone());
 
     // let images: [Arc<StorageImage>] = [];
 
-    let framebuffers = engine.get_framebuffers(engine.swapchainimages.as_slice(), &render_pass);
+    let framebuffers = get_framebuffers(engine.swapchainimages.as_slice(), &render_pass);
 
     // let vertex_bengine.create_command_buffer_builder();
     // let mut command_buffers = engine.get_command_buffers(
@@ -730,7 +872,7 @@ fn main() {
                 )
                 .unwrap()
                 .bind_pipeline_graphics(graphics_pipeline.clone())
-                .bind_vertex_buffers(0,  vertex_buffer.clone())
+                .bind_vertex_buffers(0, vertex_buffer.clone())
                 .draw(vertex_buffer.len() as u32, 1, 0, 0)
                 .unwrap()
                 .end_render_pass()
@@ -743,10 +885,21 @@ fn main() {
     // use winit::event::{Event, WindowEvent};
     // use winit::event_loop::ControlFlow;
 
-    let mut window_resized = false;
-    let mut recreate_swapchain = false;
 
-    engine.event_loop.run(move |event, _, control_flow| match event {
+    engine.run_event_loop(
+        command_buffers,
+        framebuffers,
+        graphics_pipeline,
+        vertex_buffer,
+        render_pass,
+        viewport,
+        vs,
+        fs
+    );
+    // Handle events
+}
+    /*
+    event_loop.lock().unwrap().run(move |event, _, control_flow| match event {
         Event::WindowEvent {
             event: WindowEvent::CloseRequested,
             ..
@@ -831,4 +984,5 @@ fn main() {
         _ => (),
 
     });
-}
+    */
+
