@@ -9,7 +9,7 @@ use vulkano::command_buffer::{AutoCommandBufferBuilder, CommandBufferExecFuture,
 use vulkano::descriptor_set::allocator::{
     StandardDescriptorSetAlloc, StandardDescriptorSetAllocator,
 };
-use vulkano::descriptor_set::{DescriptorSetsCollection, PersistentDescriptorSet, WriteDescriptorSet};
+use vulkano::descriptor_set::{DescriptorSet, DescriptorSetsCollection, PersistentDescriptorSet, WriteDescriptorSet};
 use vulkano::device::physical::PhysicalDeviceType;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
@@ -39,8 +39,9 @@ use vulkano::pipeline::graphics::color_blend::ColorBlendState;
 use vulkano::pipeline::graphics::multisample::MultisampleState;
 use vulkano::pipeline::graphics::rasterization::RasterizationState;
 use vulkano::pipeline::graphics::vertex_input::Vertex;
-use vulkano::pipeline::layout::PipelineLayoutCreateInfo;
+use vulkano::pipeline::layout::{PipelineLayoutCreateInfo, PushConstantRange};
 use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
+use winit::platform::run_return::EventLoopExtRunReturn;
 
 #[derive(BufferContents, Vertex)]
 #[repr(C)]
@@ -104,7 +105,7 @@ struct Engine {
     surface: Arc<Surface>,
     event_loop: Option<EventLoop<()>>,
     swapchain: Arc<Swapchain>,
-    swapchainimages: Vec<Arc<SwapchainImage>>,
+    swapchain_images: Vec<Arc<SwapchainImage>>,
 }
 
 impl Engine {
@@ -282,7 +283,7 @@ impl Engine {
             surface,
             event_loop: Some(event_loop),
             swapchain,
-            swapchainimages,
+            swapchain_images: swapchainimages,
         }
     }
 
@@ -381,7 +382,7 @@ impl Engine {
     }
 
     pub fn dispatch<Pc>(
-        &mut self,
+        &self,
         descriptor_set: Arc<PersistentDescriptorSet>,
         compute_pipeline: Arc<ComputePipeline>,
         worker_count_1d: u32,
@@ -501,7 +502,7 @@ impl Engine {
             .collect()
     }
 
-    pub fn run_event_loop(
+    pub fn run_event_loop<F>(
         mut self,
         mut framebuffers: Vec<Arc<Framebuffer>>,
         graphics_pipeline: Arc<GraphicsPipeline>,
@@ -512,8 +513,12 @@ impl Engine {
         fs: Arc<ShaderModule>,
         texture: Arc<ImageView<StorageImage>>,
         sampler: Arc<Sampler>,
-        uploads: AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>
-    ) {
+        uploads: AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        mut function: F
+    )
+        where
+            F: 'static + FnMut()
+    {
         use winit::event::{Event, WindowEvent};
         use winit::event_loop::ControlFlow;
 
@@ -545,7 +550,8 @@ impl Engine {
         );
 
 
-        self.event_loop.take().unwrap().run(move |event, _, cf| {
+        self.event_loop.take().unwrap().run_return().run(move |event, _, cf| {
+            function();
             match event {
                 Event::WindowEvent {
                     event: WindowEvent::CloseRequested,
@@ -661,114 +667,6 @@ impl Engine {
                             previous_frame_end = Some(sync::now(self.device.clone()).boxed());
                         }
                     }
-
-                    /*
-                    if window_resized || recreate_swapchain {
-                        recreate_swapchain = false;
-
-                        let new_dimensions = self
-                            .surface
-                            .object()
-                            .unwrap()
-                            .downcast_ref::<Window>()
-                            .unwrap()
-                            .inner_size();
-
-                        let (new_swapchain, new_images) =
-                            match self.swapchain.recreate(SwapchainCreateInfo {
-                                image_extent: new_dimensions.into(),
-                                ..self.swapchain.create_info()
-                            }) {
-                                Ok(r) => r,
-                                Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => {
-                                    return
-                                }
-                                Err(e) => panic!("failed to recreate swapchain: {e}"),
-                            };
-                        self.swapchain = new_swapchain;
-                        let new_framebuffers = get_framebuffers(&new_images, &render_pass);
-
-                        if window_resized {
-                            window_resized = false;
-
-                            viewport.dimensions = new_dimensions.into();
-                            let new_pipeline = self.get_graphics_pipeline(
-                                vs.clone(),
-                                fs.clone(),
-                                render_pass.clone(),
-                                viewport.clone(),
-                            );
-
-                            command_buffers = self.get_command_buffers(
-                                &new_pipeline,
-                                &new_framebuffers,
-                                &vertex_buffer,
-                                set.clone()
-                            );
-                        }
-                    }
-
-                    let (image_i, suboptimal, acquire_future) =
-                        match vulkano::swapchain::acquire_next_image(self.swapchain.clone(), None) {
-                            Ok(r) => r,
-                            Err(AcquireError::OutOfDate) => {
-                                recreate_swapchain = true;
-                                return;
-                            }
-                            Err(e) => panic!("failed to acquire next image: {e}"),
-                        };
-
-                    if suboptimal {
-                        recreate_swapchain = true;
-                    }
-
-                    // wait for the fence related to this image to finish (normally this would be the oldest fence)
-                    if let Some(image_fence) = &fences[image_i as usize] {
-                        image_fence.wait(None).unwrap();
-                    }
-
-                    let previous_future = match fences[previous_fence_i as usize].clone() {
-                        // Create a NowFuture
-                        None => {
-                            let mut now = sync::now(self.device.clone());
-                            now.cleanup_finished();
-
-                            now.boxed()
-                        }
-                        // Use the existing FenceSignalFuture
-                        Some(fence) => fence.boxed(),
-                    };
-
-                    let future = previous_future
-                        .join(acquire_future)
-                        .then_execute(
-                            self.queue.clone(),
-                            command_buffers[image_i as usize].clone(),
-                        )
-                        .unwrap()
-                        .then_swapchain_present(
-                            self.queue.clone(),
-                            SwapchainPresentInfo::swapchain_image_index(
-                                self.swapchain.clone(),
-                                image_i,
-                            ),
-                        )
-                        .then_signal_fence_and_flush();
-
-                    fences[image_i as usize] = match future {
-                        Ok(value) => Some(Arc::new(value)),
-                        Err(FlushError::OutOfDate) => {
-                            recreate_swapchain = true;
-                            None
-                        }
-                        Err(e) => {
-                            println!("failed to flush future: {e}");
-                            None
-                        }
-                    };
-
-                    previous_fence_i = image_i;
-                    */
                 }
                 _ => (),
             }
@@ -853,15 +751,16 @@ fn main() {
     );
 
     push_constants.a = 5;
-    engine
-        .dispatch(
-            descriptor_set.clone(),
-            compute_pipeline.clone(),
-            1024,
-            push_constants,
-        )
-        .wait(None)
-        .unwrap();
+        engine
+            .dispatch(
+                descriptor_set.clone(),
+                compute_pipeline.clone(),
+                1024,
+                push_constants,
+            )
+            .wait(None)
+            .unwrap();
+    ;
     let mut content = data_buffer.read().unwrap();
     for (n, val) in content.iter().enumerate() {
         // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32);
@@ -932,29 +831,7 @@ fn main() {
             }"
         }
     }
-    //
-    // let vertex1 = MyVertex {
-    //     position: [-0.5, -0.5, 0.0, 0.0],
-    // };
-    // let vertex2 = MyVertex {
-    //     position: [0.0, 0.5, 0.0, 0.0],
-    // };
-    // let vertex3 = MyVertex {
-    //     position: [0.5, -0.25, 0.0, 0.0],
-    // };
 
-    // let vertex1 = MyVertex {
-    //     position: [-1.0, -1.0, 0.0, 0.0],
-    // };
-    // let vertex2 = MyVertex {
-    //     position: [-1.0,  1.0, 0.0, 1.0],
-    // };
-    // let vertex3 = MyVertex {
-    //     position: [1.0, -1.0, 1.0, 0.0],
-    // };
-    // let vertex4 = MyVertex {
-    //     position: [1.0,  1.0, 1.0, 1.0],
-    // };
 
     let vertices = [
         MyVertex {
@@ -1113,10 +990,11 @@ fn main() {
         viewport.clone(),
     );
 
-    let framebuffers = get_framebuffers(engine.swapchainimages.as_slice(), &render_pass);
+    let framebuffers = get_framebuffers(engine.swapchain_images.as_slice(), &render_pass);
 
+    let mut engine2 = Some(engine);
 
-    engine.run_event_loop(
+    engine2.take().unwrap().run_event_loop(
         framebuffers,
         graphics_pipeline,
         vertex_buffer,
@@ -1126,6 +1004,18 @@ fn main() {
         fs,
         view,
         sampler,
-        uploads
+        uploads,
+        move || {
+            engine2.take().unwrap()
+                .dispatch(
+                    descriptor_set.clone(),
+                    compute_pipeline.clone(),
+                    1024,
+                    push_constants,
+                )
+                .wait(None)
+                .unwrap();
+            println!("test");
+        }
     );
 }
