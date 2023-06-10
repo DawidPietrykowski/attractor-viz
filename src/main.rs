@@ -1,3 +1,4 @@
+use std::io::Cursor;
 use std::sync::Arc;
 
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -10,11 +11,11 @@ use vulkano::command_buffer::{
 use vulkano::descriptor_set::allocator::{
     StandardDescriptorSetAlloc, StandardDescriptorSetAllocator,
 };
-use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
+use vulkano::descriptor_set::{DescriptorSetsCollection, PersistentDescriptorSet, WriteDescriptorSet};
 use vulkano::device::physical::PhysicalDeviceType;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
-use vulkano::image::ImageUsage;
+use vulkano::image::{ImageUsage, ImmutableImage, MipmapsCount};
 use vulkano::image::SwapchainImage;
 use vulkano::memory::allocator::{MemoryUsage, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::input_assembly::{InputAssemblyState, PrimitiveTopology};
@@ -23,7 +24,7 @@ use vulkano::pipeline::graphics::vertex_input::{
     VertexInputState,
 };
 use vulkano::pipeline::graphics::viewport::{Viewport, ViewportState};
-use vulkano::pipeline::GraphicsPipeline;
+use vulkano::pipeline::{GraphicsPipeline, PipelineLayout};
 use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint};
 use vulkano::render_pass::RenderPass;
 use vulkano::render_pass::Subpass;
@@ -39,7 +40,12 @@ use vulkano::sync::{FlushError, GpuFuture};
 use winit::event_loop::EventLoop;
 use winit::window::Window;
 use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
+use vulkano::pipeline::graphics::color_blend::ColorBlendState;
+use vulkano::pipeline::graphics::multisample::MultisampleState;
+use vulkano::pipeline::graphics::rasterization::RasterizationState;
 use vulkano::pipeline::graphics::vertex_input::Vertex;
+use vulkano::pipeline::layout::PipelineLayoutCreateInfo;
+use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 
 #[derive(BufferContents, Vertex)]
 #[repr(C)]
@@ -241,11 +247,6 @@ impl Engine {
             device.clone(),
             StandardCommandBufferAllocatorCreateInfo::default(),
         );
-
-        use vulkano::swapchain::{
-            self, AcquireError, Swapchain, SwapchainCreateInfo, SwapchainCreationError,
-            SwapchainPresentInfo,
-        };
 
         let caps = device
             .physical_device()
@@ -465,7 +466,9 @@ impl Engine {
         pipeline: &Arc<GraphicsPipeline>,
         framebuffers: &[Arc<Framebuffer>],
         vertex_buffer: &Subbuffer<[MyVertex]>,
-    ) -> Vec<Arc<PrimaryAutoCommandBuffer>> {
+        set: Arc<PersistentDescriptorSet>
+    ) -> Vec<Arc<PrimaryAutoCommandBuffer>>
+    {
         framebuffers
             .iter()
             .map(|framebuffer| {
@@ -487,6 +490,12 @@ impl Engine {
                     .unwrap()
                     .bind_pipeline_graphics(pipeline.clone())
                     .bind_vertex_buffers(0, vertex_buffer.clone())
+                    .bind_descriptor_sets(
+                        PipelineBindPoint::Graphics,
+                        pipeline.layout().clone(),
+                        0,
+                        set.clone(),
+                    )
                     .draw(vertex_buffer.len() as u32, 1, 0, 0)
                     .unwrap()
                     .end_render_pass()
@@ -506,6 +515,8 @@ impl Engine {
         mut viewport: Viewport,
         vs: Arc<ShaderModule>,
         fs: Arc<ShaderModule>,
+        texture: Arc<ImageView<ImmutableImage>>,
+        sampler: Arc<Sampler>
     ) {
         use winit::event::{Event, WindowEvent};
         use winit::event_loop::ControlFlow;
@@ -513,8 +524,19 @@ impl Engine {
         let mut window_resized = false;
         let mut recreate_swapchain = false;
 
+
+        let layout = graphics_pipeline.layout();
+
+        let set = PersistentDescriptorSet::new(
+            &self.descriptor_set_allocator,
+            layout.set_layouts().get(0).unwrap().clone(),
+            [WriteDescriptorSet::image_view_sampler(0, texture, sampler)],
+        )
+            .unwrap();
+
+
         let mut command_buffers =
-            self.get_command_buffers(&graphics_pipeline, &framebuffers, &vertex_buffer);
+            self.get_command_buffers(&graphics_pipeline, &framebuffers, &vertex_buffer, set.clone());
 
         let frames_in_flight = self.swapchainimages.len();
         let mut fences: Vec<Option<Arc<FenceSignalFuture<_>>>> = vec![None; frames_in_flight];
@@ -575,6 +597,7 @@ impl Engine {
                                 &new_pipeline,
                                 &new_framebuffers,
                                 &vertex_buffer,
+                                set.clone()
                             );
                         }
                     }
@@ -850,6 +873,132 @@ fn main() {
     let vs = vs::load(engine.device.clone()).expect("failed to create shader module");
     let fs = fs::load(engine.device.clone()).expect("failed to create shader module");
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    let mut uploads = engine.create_command_buffer_builder();
+
+    let texture = {
+        let png_bytes = include_bytes!("image_img.png").to_vec();
+        let cursor = Cursor::new(png_bytes);
+        let decoder = png::Decoder::new(cursor);
+        let mut reader = decoder.read_info().unwrap();
+        let info = reader.info();
+        let dimensions = ImageDimensions::Dim2d {
+            width: info.width,
+            height: info.height,
+            array_layers: 1,
+        };
+        let mut image_data = Vec::new();
+        image_data.resize((info.width * info.height * 4) as usize, 0);
+        reader.next_frame(&mut image_data).unwrap();
+
+        let image = ImmutableImage::from_iter(
+            &engine.memory_allocator,
+            image_data,
+            dimensions,
+            MipmapsCount::One,
+            Format::R8G8B8A8_SRGB,
+            &mut uploads,
+        )
+            .unwrap();
+        ImageView::new_default(image).unwrap()
+    };
+
+    let sampler = Sampler::new(
+        engine.device.clone(),
+        SamplerCreateInfo {
+            mag_filter: Filter::Linear,
+            min_filter: Filter::Linear,
+            address_mode: [SamplerAddressMode::Repeat; 3],
+            ..Default::default()
+        },
+    )
+        .unwrap();
+
+
+
+
+
+
+
+
+
+
+
+    let pipeline = {
+        let vs = vs.entry_point("main")
+            .unwrap();
+        let fs = fs.entry_point("main")
+            .unwrap();
+        let vertex_input_state = MyVertex::per_vertex()
+            .definition(&vs.input_interface())
+            .unwrap();
+        // let stages = [
+        //     PipelineShaderStageCreateInfo::entry_point(vs),
+        //     PipelineShaderStageCreateInfo::entry_point(fs),
+        // ];
+        GraphicsPipeline::start()
+            .vertex_input_state(vertex_input_state)
+            .input_assembly_state(InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip))
+            .viewport_state(ViewportState::viewport_dynamic_scissor_irrelevant())
+            .rasterization_state(RasterizationState::default())
+            .multisample_state(MultisampleState::default())
+            .color_blend_state(ColorBlendState::new(Subpass::from(render_pass.clone(), 0).unwrap().num_color_attachments()).blend_alpha())
+            .render_pass(Subpass::from(render_pass.clone(), 0).unwrap())
+
+
+
+                // stages: stages.into_iter().collect(),
+                // vertex_input_state: Some(vertex_input_state),
+                // input_assembly_state: Some(
+                //     InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip),
+                // ),
+                // viewport_state: Some(ViewportState::viewport_dynamic_scissor_irrelevant()),
+                // rasterization_state: Some(RasterizationState::default()),
+                // multisample_state: Some(MultisampleState::default()),
+                // color_blend_state: Some(
+                //     ColorBlendState::new(subpass.num_color_attachments()).blend_alpha(),
+                // ),
+    };
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     let graphics_pipeline = engine.get_graphics_pipeline(
         vs.clone(),
         fs.clone(),
@@ -868,5 +1017,7 @@ fn main() {
         viewport,
         vs,
         fs,
+        texture,
+        sampler
     );
 }
