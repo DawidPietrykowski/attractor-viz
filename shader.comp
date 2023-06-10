@@ -1,6 +1,6 @@
 #version 460
 
-layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 struct myStruct{
     vec4 camera_position; // 4 * 4  16
@@ -49,7 +49,13 @@ layout(push_constant) uniform PushConstants {
 
 void main() {
     uint idx = gl_GlobalInvocationID.x;
-    vec4 to_write = vec4(vec3(.5), 1.0);
+    uint idy = gl_GlobalInvocationID.y;
+    vec4 to_write = vec4(
+        float(idx) / 1024.0f,
+        float(idy) / 1024.0f,
+        0,
+        1.0);
+
     imageStore(img_output, ivec2(gl_GlobalInvocationID.xy), to_write);
 
     data1.data[idx] *= push_constants.a + data2.data[0].iterations + iterations;

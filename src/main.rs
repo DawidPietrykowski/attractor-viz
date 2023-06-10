@@ -799,7 +799,7 @@ fn main() {
     mod cs {
         vulkano_shaders::shader! {
             ty: "compute",
-            path: "shader.compute"
+            path: "shader.comp"
         }
     }
 
