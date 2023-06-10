@@ -49,7 +49,7 @@ layout(push_constant) uniform PushConstants {
 
 void main() {
     uint idx = gl_GlobalInvocationID.x;
-    vec4 to_write = vec4(vec3(0.5), 1.0);
+    vec4 to_write = vec4(vec3(.5), 1.0);
     imageStore(img_output, ivec2(gl_GlobalInvocationID.xy), to_write);
 
     data1.data[idx] *= push_constants.a + data2.data[0].iterations + iterations;
