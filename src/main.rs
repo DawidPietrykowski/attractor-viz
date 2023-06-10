@@ -1,5 +1,8 @@
+use std::cell::RefCell;
 use std::io::Cursor;
-use std::sync::Arc;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use closure::closure;
 
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::allocator::{
@@ -13,9 +16,9 @@ use vulkano::descriptor_set::{DescriptorSet, DescriptorSetsCollection, Persisten
 use vulkano::device::physical::PhysicalDeviceType;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
-use vulkano::image::{ImageUsage, ImmutableImage, MipmapsCount, StorageImage};
+use vulkano::image::{ImageDimensions, ImageUsage, ImmutableImage, MipmapsCount, StorageImage};
 use vulkano::image::SwapchainImage;
-use vulkano::memory::allocator::{MemoryUsage, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::input_assembly::{InputAssemblyState, PrimitiveTopology};
 use vulkano::pipeline::graphics::vertex_input::{
     VertexBufferDescription, VertexDefinition,
@@ -29,7 +32,7 @@ use vulkano::render_pass::Subpass;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo};
 use vulkano::shader::ShaderModule;
 use vulkano::swapchain::{acquire_next_image, AcquireError, Surface, Swapchain, SwapchainCreateInfo, SwapchainCreationError, SwapchainPresentInfo};
-use vulkano::sync;
+use vulkano::{render_pass, sync};
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::{FlushError, GpuFuture};
 use winit::event_loop::EventLoop;
@@ -76,26 +79,8 @@ struct ShaderObject {
     mouse_movement: [f32; 2], // 4 * 2  80
 }
 
-pub fn get_framebuffers(
-    images: &[Arc<SwapchainImage>],
-    render_pass: &Arc<RenderPass>,
-) -> Vec<Arc<Framebuffer>> {
-    images
-        .iter()
-        .map(|image| {
-            let view = ImageView::new_default(image.clone()).unwrap();
-            Framebuffer::new(
-                render_pass.clone(),
-                FramebufferCreateInfo {
-                    attachments: vec![view],
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-        })
-        .collect::<Vec<_>>()
-}
 
+// #[derive(Copy, Clone)]
 struct Engine {
     device: Arc<Device>,
     memory_allocator: StandardMemoryAllocator,
@@ -106,6 +91,15 @@ struct Engine {
     event_loop: Option<EventLoop<()>>,
     swapchain: Arc<Swapchain>,
     swapchain_images: Vec<Arc<SwapchainImage>>,
+    framebuffers: Vec<Arc<Framebuffer>>,
+    graphics_pipeline: Arc<GraphicsPipeline>,
+    vertex_buffer: Subbuffer<[MyVertex]>,
+    render_pass: Arc<RenderPass>,
+    viewport: Viewport,
+    set: Arc<PersistentDescriptorSet>,
+    previous_frame_end: Option<Box<dyn GpuFuture>>,
+    image: Arc<StorageImage>,
+    image_view: Arc<ImageView<StorageImage>>,
 }
 
 impl Engine {
@@ -274,6 +268,242 @@ impl Engine {
         )
         .unwrap();
 
+
+
+
+
+        let render_pass = vulkano::single_pass_renderpass!(
+            device.clone(),
+            attachments: {
+                color: {
+                    load: Clear,
+                    store: Store,
+                    format: swapchain.image_format(), // set the format the same as the swapchain
+                    samples: 1,
+                },
+            },
+            pass: {
+                color: [color],
+                depth_stencil: {},
+            },
+        )
+            .unwrap();
+
+        let viewport = Viewport {
+            origin: [0.0, 0.0],
+            dimensions: surface
+                .object()
+                .unwrap()
+                .downcast_ref::<Window>()
+                .unwrap()
+                .inner_size()
+                .into(),
+            depth_range: 0.0..1.0,
+        };
+
+        mod vs {
+            vulkano_shaders::shader! {
+            ty: "vertex",
+            src: "
+            #version 450
+
+            layout(location = 0) in vec2 position;
+            layout(location = 0) out vec2 tex_coords;
+
+            void main() {
+                gl_Position = vec4(position, 0.0, 1.0);
+                tex_coords = position + vec2(0.5);
+            }
+            "
+        }
+        }
+
+        mod fs {
+            vulkano_shaders::shader! {
+            ty: "fragment",
+            src: "
+            #version 450
+
+            layout(location = 0) in vec2 tex_coords;
+            layout(location = 0) out vec4 f_color;
+
+            layout(set = 0, binding = 0) uniform sampler2D tex;
+
+            void main() {
+                f_color = texture(tex, tex_coords);
+            }"
+        }
+        }
+
+
+        let vertices = [
+            MyVertex {
+                position: [-0.5, -0.5],
+            },
+            MyVertex {
+                position: [-0.5, 0.5],
+            },
+            MyVertex {
+                position: [0.5, -0.5],
+            },
+            MyVertex {
+                position: [0.5, 0.5],
+            },
+        ];
+
+        let vertex_buffer = Buffer::from_iter(
+            &memory_allocator,
+            BufferCreateInfo {
+                usage: BufferUsage::VERTEX_BUFFER,
+                ..Default::default()
+            },
+            AllocationCreateInfo {
+                usage: MemoryUsage::Upload,
+                ..Default::default()
+            },
+            vertices,
+        )
+            .expect("failed to create buffer");
+
+
+        let vs = vs::load(device.clone()).expect("failed to create shader module");
+        let fs = fs::load(device.clone()).expect("failed to create shader module");
+
+
+
+
+        let mut uploads = AutoCommandBufferBuilder::primary(
+            &command_buffer_allocator,
+            queue.queue_family_index(),
+            CommandBufferUsage::MultipleSubmit,
+        )
+            .unwrap();
+
+        let image = StorageImage::new(
+            &memory_allocator,
+            ImageDimensions::Dim2d {
+                width: 1024,
+                height: 1024,
+                array_layers: 1, // images can be arrays of layers
+            },
+            vulkano::format::Format::R32G32B32A32_SFLOAT,
+            Some(queue.queue_family_index()),
+        )
+            .unwrap();
+        //
+        //
+        // let texture = {
+        //     let png_bytes = include_bytes!("image_img.png").to_vec();
+        //     let cursor = Cursor::new(png_bytes);
+        //     let decoder = png::Decoder::new(cursor);
+        //     let mut reader = decoder.read_info().unwrap();
+        //     let info = reader.info();
+        //     let dimensions = ImageDimensions::Dim2d {
+        //         width: info.width,
+        //         height: info.height,
+        //         array_layers: 1,
+        //     };
+        //     let mut image_data = Vec::new();
+        //     image_data.resize((info.width * info.height * 4) as usize, 0);
+        //     reader.next_frame(&mut image_data).unwrap();
+        //
+        //     let image = ImmutableImage::from_iter(
+        //         &memory_allocator,
+        //         image_data,
+        //         dimensions,
+        //         MipmapsCount::One,
+        //         vulkano::format::Format::R8G8B8A8_SRGB,
+        //         &mut uploads,
+        //     )
+        //         .unwrap();
+            // ImageView::new_default(image).unwrap()
+        // };
+        //
+        let sampler = Sampler::new(
+            device.clone(),
+            SamplerCreateInfo {
+                mag_filter: Filter::Linear,
+                min_filter: Filter::Linear,
+                address_mode: [SamplerAddressMode::Repeat; 3],
+                ..Default::default()
+            },
+        )
+            .unwrap();
+        let image_view = ImageView::new_default(image.clone()).unwrap();
+
+
+
+
+
+
+
+
+
+
+        let pipeline = {
+            let vs = vs.entry_point("main")
+                .unwrap();
+            let fs = fs.entry_point("main")
+                .unwrap();
+            let vertex_input_state = MyVertex::per_vertex()
+                .definition(&vs.input_interface())
+                .unwrap();
+            // let stages = [
+            //     PipelineShaderStageCreateInfo::entry_point(vs),
+            //     PipelineShaderStageCreateInfo::entry_point(fs),
+            // ];
+            GraphicsPipeline::start()
+                .vertex_input_state(vertex_input_state)
+                .input_assembly_state(InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip))
+                .viewport_state(ViewportState::viewport_dynamic_scissor_irrelevant())
+                .rasterization_state(RasterizationState::default())
+                .multisample_state(MultisampleState::default())
+                .color_blend_state(ColorBlendState::new(Subpass::from(render_pass.clone(), 0).unwrap().num_color_attachments()).blend_alpha())
+                .render_pass(Subpass::from(render_pass.clone(), 0).unwrap())
+        };
+
+
+
+        let graphics_pipeline = Engine::get_graphics_pipeline(
+            vs.clone(),
+            fs.clone(),
+            render_pass.clone(),
+            viewport.clone(),
+            device.clone()
+        );
+
+        let framebuffers = Engine::get_framebuffers(swapchainimages.as_slice(), &render_pass);
+
+
+
+
+
+
+
+
+
+        let layout = graphics_pipeline.layout();
+
+        let set = PersistentDescriptorSet::new(
+            &descriptor_set_allocator,
+            layout.set_layouts().get(0).unwrap().clone(),
+            [WriteDescriptorSet::image_view_sampler(0, image_view.clone(), sampler)],
+        )
+            .unwrap();
+
+        let mut previous_frame_end = Some(
+            uploads
+                .build()
+                .unwrap()
+                .execute(queue.clone())
+                .unwrap()
+                .boxed(),
+        );
+
+
+
+
+
         Engine {
             device,
             memory_allocator,
@@ -284,7 +514,37 @@ impl Engine {
             event_loop: Some(event_loop),
             swapchain,
             swapchain_images: swapchainimages,
+            framebuffers,
+            graphics_pipeline,
+            vertex_buffer,
+            render_pass,
+            viewport,
+            set,
+            previous_frame_end,
+            image,
+            image_view
         }
+    }
+
+
+    pub fn get_framebuffers(
+        images: &[Arc<SwapchainImage>],
+        render_pass: &Arc<RenderPass>,
+    ) -> Vec<Arc<Framebuffer>> {
+        images
+            .iter()
+            .map(|image| {
+                let view = ImageView::new_default(image.clone()).unwrap();
+                Framebuffer::new(
+                    render_pass.clone(),
+                    FramebufferCreateInfo {
+                        attachments: vec![view],
+                        ..Default::default()
+                    },
+                )
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
     }
 
     pub fn create_buffer_from_iter<T, I>(
@@ -435,11 +695,11 @@ impl Engine {
     }
 
     pub fn get_graphics_pipeline(
-        &self,
         vs: Arc<ShaderModule>,
         fs: Arc<ShaderModule>,
         render_pass: Arc<RenderPass>,
         viewport: Viewport,
+        device: Arc<Device>
     ) -> Arc<GraphicsPipeline> {
         GraphicsPipeline::start()
             .vertex_input_state(MyVertex::per_vertex()
@@ -453,7 +713,7 @@ impl Engine {
             .viewport_state(ViewportState::viewport_fixed_scissor_irrelevant([viewport]))
             .fragment_shader(fs.entry_point("main").unwrap(), ())
             .render_pass(Subpass::from(render_pass, 0).unwrap())
-            .build(self.device.clone())
+            .build(device)
             .unwrap()
     }
 
@@ -522,155 +782,141 @@ impl Engine {
         use winit::event::{Event, WindowEvent};
         use winit::event_loop::ControlFlow;
 
-        let mut window_resized = false;
-        let mut recreate_swapchain = false;
+        // let mut window_resized = false;
+        // let mut recreate_swapchain = false;
 
 
-        let layout = graphics_pipeline.layout();
 
-        let set = PersistentDescriptorSet::new(
-            &self.descriptor_set_allocator,
-            layout.set_layouts().get(0).unwrap().clone(),
-            [WriteDescriptorSet::image_view_sampler(0, texture, sampler)],
+
+        // self.event_loop.take().unwrap().run(move |event, _, cf| {
+        //     function();
+        //     match event {
+        //         Event::WindowEvent {
+        //             event: WindowEvent::CloseRequested,
+        //             ..
+        //         } => {
+        //             *cf = ControlFlow::Exit;
+        //         }
+        //         Event::WindowEvent {
+        //             event: WindowEvent::Resized(_),
+        //             ..
+        //         } => {
+        //             window_resized = true;
+        //         }
+        //         Event::RedrawEventsCleared => if self.HandleRefresh(framebuffers, graphics_pipeline, vertex_buffer, &render_pass, viewport, recreate_swapchain, set, previous_frame_end) { return; }
+        //         _ => (),
+        //     }
+        // });
+    }
+
+    pub fn HandleRefresh(&mut self,
+                         // mut framebuffers: Vec<Arc<Framebuffer>>, graphics_pipeline: Arc<GraphicsPipeline>, vertex_buffer: Subbuffer<[MyVertex]>, render_pass: &Arc<RenderPass>, mut viewport: Viewport,
+                         mut recreate_swapchain: bool
+                         // set: Arc<PersistentDescriptorSet>, mut previous_frame_end: Option<Box<dyn GpuFuture>>
+    )
+        -> bool {
+        let dimensions = self
+            .surface
+            .object()
+            .unwrap()
+            .downcast_ref::<Window>()
+            .unwrap()
+            .inner_size();
+
+        if dimensions.width == 0 || dimensions.height == 0 {
+            return true;
+        }
+
+        self.previous_frame_end.as_mut().unwrap().cleanup_finished();
+
+        if recreate_swapchain {
+            let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
+                image_extent: dimensions.into(),
+                ..self.swapchain.create_info()
+            }) {
+                Ok(r) => r,
+                Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return true,
+                Err(e) => panic!("failed to recreate swapchain: {e}"),
+            };
+
+            self.swapchain = new_swapchain;
+            self.framebuffers = Engine::get_framebuffers(&new_images, &self.render_pass);
+            // window_size_dependent_setup(&new_images, render_pass.clone(), &mut viewport);
+            recreate_swapchain = false;
+        }
+
+        let (image_index, suboptimal, acquire_future) =
+            match acquire_next_image(self.swapchain.clone(), None) {
+                Ok(r) => r,
+                Err(AcquireError::OutOfDate) => {
+                    recreate_swapchain = true;
+                    return true;
+                }
+                Err(e) => panic!("failed to acquire next image: {e}"),
+            };
+
+        if suboptimal {
+            recreate_swapchain = true;
+        }
+
+        let mut builder = AutoCommandBufferBuilder::primary(
+            &self.command_buffer_allocator,
+            self.queue.queue_family_index(),
+            CommandBufferUsage::OneTimeSubmit,
         )
             .unwrap();
-
-
-        let mut command_buffers =
-            self.get_command_buffers(&graphics_pipeline, &framebuffers, &vertex_buffer, set.clone());
-
-
-        let mut previous_frame_end = Some(
-            uploads
-                .build()
-                .unwrap()
-                .execute(self.queue.clone())
-                .unwrap()
-                .boxed(),
-        );
-
-
-        self.event_loop.take().unwrap().run_return().run(move |event, _, cf| {
-            function();
-            match event {
-                Event::WindowEvent {
-                    event: WindowEvent::CloseRequested,
-                    ..
-                } => {
-                    *cf = ControlFlow::Exit;
-                }
-                Event::WindowEvent {
-                    event: WindowEvent::Resized(_),
-                    ..
-                } => {
-                    window_resized = true;
-                }
-                Event::RedrawEventsCleared => {
-                    let dimensions = self
-                        .surface
-                        .object()
-                        .unwrap()
-                        .downcast_ref::<Window>()
-                        .unwrap()
-                        .inner_size();
-
-                    if dimensions.width == 0 || dimensions.height == 0 {
-                        return;
-                    }
-
-                    previous_frame_end.as_mut().unwrap().cleanup_finished();
-
-                    if recreate_swapchain {
-                        let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
-                            image_extent: dimensions.into(),
-                            ..self.swapchain.create_info()
-                        }) {
-                            Ok(r) => r,
-                            Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return,
-                            Err(e) => panic!("failed to recreate swapchain: {e}"),
-                        };
-
-                        self.swapchain = new_swapchain;
-                        framebuffers = get_framebuffers(&new_images, &render_pass);
-                            // window_size_dependent_setup(&new_images, render_pass.clone(), &mut viewport);
-                        recreate_swapchain = false;
-                    }
-
-                    let (image_index, suboptimal, acquire_future) =
-                        match acquire_next_image(self.swapchain.clone(), None) {
-                            Ok(r) => r,
-                            Err(AcquireError::OutOfDate) => {
-                                recreate_swapchain = true;
-                                return;
-                            }
-                            Err(e) => panic!("failed to acquire next image: {e}"),
-                        };
-
-                    if suboptimal {
-                        recreate_swapchain = true;
-                    }
-
-                    let mut builder = AutoCommandBufferBuilder::primary(
-                        &self.command_buffer_allocator,
-                        self.queue.queue_family_index(),
-                        CommandBufferUsage::OneTimeSubmit,
+        builder
+            .begin_render_pass(
+                RenderPassBeginInfo {
+                    clear_values: vec![Some([0.0, 0.0, 1.0, 1.0].into())],
+                    ..RenderPassBeginInfo::framebuffer(
+                        self.framebuffers[image_index as usize].clone(),
                     )
-                        .unwrap();
-                    builder
-                        .begin_render_pass(
-                            RenderPassBeginInfo {
-                                clear_values: vec![Some([0.0, 0.0, 1.0, 1.0].into())],
-                                ..RenderPassBeginInfo::framebuffer(
-                                    framebuffers[image_index as usize].clone(),
-                                )
-                            },
-                            SubpassContents::Inline,
-                        )
-                        .unwrap()
-                        .set_viewport(0, [viewport.clone()].into_iter())
-                        .bind_pipeline_graphics(graphics_pipeline.clone())
-                        .bind_descriptor_sets(
-                            PipelineBindPoint::Graphics,
-                            graphics_pipeline.layout().clone(),
-                            0,
-                            set.clone(),
-                        )
-                        .bind_vertex_buffers(0, vertex_buffer.clone())
-                        .draw(vertex_buffer.len() as u32, 1, 0, 0)
-                        .unwrap()
-                        .end_render_pass()
-                        .unwrap();
-                    let command_buffer = builder.build().unwrap();
+                },
+                SubpassContents::Inline,
+            )
+            .unwrap()
+            .set_viewport(0, [self.viewport.clone()].into_iter())
+            .bind_pipeline_graphics(self.graphics_pipeline.clone())
+            .bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                self.graphics_pipeline.layout().clone(),
+                0,
+                self.set.clone(),
+            )
+            .bind_vertex_buffers(0, self.vertex_buffer.clone())
+            .draw(self.vertex_buffer.len() as u32, 1, 0, 0)
+            .unwrap()
+            .end_render_pass()
+            .unwrap();
+        let command_buffer = builder.build().unwrap();
 
-                    let future = previous_frame_end
-                        .take()
-                        .unwrap()
-                        .join(acquire_future)
-                        .then_execute(self.queue.clone(), command_buffer)
-                        .unwrap()
-                        .then_swapchain_present(
-                            self.queue.clone(),
-                            SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
-                        )
-                        .then_signal_fence_and_flush();
+        let future = self.previous_frame_end
+            .take()
+            .unwrap()
+            .join(acquire_future)
+            .then_execute(self.queue.clone(), command_buffer)
+            .unwrap()
+            .then_swapchain_present(
+                self.queue.clone(),
+                SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
+            )
+            .then_signal_fence_and_flush();
 
-                    match future {
-                        Ok(future) => {
-                            previous_frame_end = Some(future.boxed());
-                        }
-                        Err(FlushError::OutOfDate) => {
-                            recreate_swapchain = true;
-                            previous_frame_end = Some(sync::now(self.device.clone()).boxed());
-                        }
-                        Err(e) => {
-                            println!("failed to flush future: {e}");
-                            previous_frame_end = Some(sync::now(self.device.clone()).boxed());
-                        }
-                    }
-                }
-                _ => (),
+        match future {
+            Ok(future) => {
+                self.previous_frame_end = Some(future.boxed());
             }
-        });
+            Err(FlushError::OutOfDate) => {
+                recreate_swapchain = true;
+                self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
+            }
+            Err(e) => {
+                println!("failed to flush future: {e}");
+                self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
+            }
+        }
+        false
     }
 }
 
@@ -680,19 +926,8 @@ fn main() {
     use vulkano::format::Format;
     use vulkano::image::{ImageDimensions, StorageImage};
 
-    let image = StorageImage::new(
-        &engine.memory_allocator,
-        ImageDimensions::Dim2d {
-            width: 1024,
-            height: 1024,
-            array_layers: 1, // images can be arrays of layers
-        },
-        Format::R32G32B32A32_SFLOAT,
-        Some(engine.queue.queue_family_index()),
-    )
-    .unwrap();
 
-    let view = ImageView::new_default(image.clone()).unwrap();
+    // let view = ImageView::new_default(image.clone()).unwrap();
 
     mod cs {
         vulkano_shaders::shader! {
@@ -704,7 +939,7 @@ fn main() {
     let compute_pipeline = engine
         .create_pipeline(cs::load(engine.device.clone()).expect("failed to create shader module"));
     let mut push_constants = cs::PushConstants {
-        a: 1 as i32,
+        a: 0.0 as f32,
     };
 
     let my_struct = ShaderObject {
@@ -746,11 +981,11 @@ fn main() {
             WriteDescriptorSet::buffer(0, data_buffer.clone()),
             WriteDescriptorSet::buffer(1, struct_buffer.clone()),
             WriteDescriptorSet::buffer(2, shader_data_buffer.clone()),
-            WriteDescriptorSet::image_view(4, view.clone()),
+            WriteDescriptorSet::image_view(4, engine.image_view.clone()),
         ], // 0 is the binding
     );
 
-    push_constants.a = 5;
+    push_constants.a = 0.0;
         engine
             .dispatch(
                 descriptor_set.clone(),
@@ -766,7 +1001,7 @@ fn main() {
         // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32);
     }
     drop(content);
-    push_constants.a = 10;
+    push_constants.a = 0.0;
     engine
         .dispatch(
             descriptor_set.clone(),
@@ -777,224 +1012,77 @@ fn main() {
         .wait(None)
         .unwrap();
     let content = data_buffer.read().unwrap();
+
     for (n, val) in content.iter().enumerate() {
         // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32 * 15);
     }
+    drop(content);
 
     println!("Everything succeeded!");
 
-    let render_pass = engine.get_render_pass();
 
-    let viewport = Viewport {
-        origin: [0.0, 0.0],
-        dimensions: engine
-            .surface
-            .object()
-            .unwrap()
-            .downcast_ref::<Window>()
-            .unwrap()
-            .inner_size()
-            .into(),
-        depth_range: 0.0..1.0,
-    };
+    let mut window_resized = false;
+    let mut recreate_swapchain = false;
 
-    mod vs {
-        vulkano_shaders::shader! {
-            ty: "vertex",
-            src: "
-            #version 450
 
-            layout(location = 0) in vec2 position;
-            layout(location = 0) out vec2 tex_coords;
+    use winit::event::{Event, WindowEvent};
+    use winit::event_loop::ControlFlow;
 
-            void main() {
-                gl_Position = vec4(position, 0.0, 1.0);
-                tex_coords = position + vec2(0.5);
+
+    enum dir {
+        up,
+        down
+    }
+
+    let mut dir: dir = dir::up;
+    engine.event_loop.take().unwrap().run(move |event, _, cf| {
+        match dir {
+            dir::up => push_constants.a += 0.005,
+            dir::down => push_constants.a -= 0.005,
+        }
+        if(push_constants.a > 1.0){
+            dir = dir::down;
+        }
+        if(push_constants.a < 0.0){
+            dir = dir::up;
+        }
+
+        engine
+            .dispatch(
+                descriptor_set.clone(),
+                compute_pipeline.clone(),
+                1024,
+                push_constants,
+            )
+            .wait(None)
+            .unwrap();
+
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *cf = ControlFlow::Exit;
             }
-            "
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                window_resized = true;
+            }
+            Event::RedrawEventsCleared => if engine.HandleRefresh(recreate_swapchain) { return; }
+            _ => (),
         }
-    }
+    });
 
-    mod fs {
-        vulkano_shaders::shader! {
-            ty: "fragment",
-            src: "
-            #version 450
 
-            layout(location = 0) in vec2 tex_coords;
-            layout(location = 0) out vec4 f_color;
 
-            layout(set = 0, binding = 0) uniform sampler2D tex;
 
-            void main() {
-                f_color = texture(tex, tex_coords);
-            }"
-        }
-    }
 
 
-    let vertices = [
-        MyVertex {
-            position: [-0.5, -0.5],
-        },
-        MyVertex {
-            position: [-0.5, 0.5],
-        },
-        MyVertex {
-            position: [0.5, -0.5],
-        },
-        MyVertex {
-            position: [0.5, 0.5],
-        },
-    ];
-
-    let vertex_buffer = engine.create_buffer_from_iter(
-        vertices,
-        BufferUsage::VERTEX_BUFFER,
-        MemoryUsage::Upload,
-    );
-
-    let vs = vs::load(engine.device.clone()).expect("failed to create shader module");
-    let fs = fs::load(engine.device.clone()).expect("failed to create shader module");
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    let mut uploads = engine.create_command_buffer_builder();
-
-    let texture = {
-        let png_bytes = include_bytes!("image_img.png").to_vec();
-        let cursor = Cursor::new(png_bytes);
-        let decoder = png::Decoder::new(cursor);
-        let mut reader = decoder.read_info().unwrap();
-        let info = reader.info();
-        let dimensions = ImageDimensions::Dim2d {
-            width: info.width,
-            height: info.height,
-            array_layers: 1,
-        };
-        let mut image_data = Vec::new();
-        image_data.resize((info.width * info.height * 4) as usize, 0);
-        reader.next_frame(&mut image_data).unwrap();
-
-        let image = ImmutableImage::from_iter(
-            &engine.memory_allocator,
-            image_data,
-            dimensions,
-            MipmapsCount::One,
-            Format::R8G8B8A8_SRGB,
-            &mut uploads,
-        )
-            .unwrap();
-        ImageView::new_default(image).unwrap()
-    };
-
-    let sampler = Sampler::new(
-        engine.device.clone(),
-        SamplerCreateInfo {
-            mag_filter: Filter::Linear,
-            min_filter: Filter::Linear,
-            address_mode: [SamplerAddressMode::Repeat; 3],
-            ..Default::default()
-        },
-    )
-        .unwrap();
-
-
-
-
-
-
-
-
-
-
-
-    let pipeline = {
-        let vs = vs.entry_point("main")
-            .unwrap();
-        let fs = fs.entry_point("main")
-            .unwrap();
-        let vertex_input_state = MyVertex::per_vertex()
-            .definition(&vs.input_interface())
-            .unwrap();
-        // let stages = [
-        //     PipelineShaderStageCreateInfo::entry_point(vs),
-        //     PipelineShaderStageCreateInfo::entry_point(fs),
-        // ];
-        GraphicsPipeline::start()
-            .vertex_input_state(vertex_input_state)
-            .input_assembly_state(InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip))
-            .viewport_state(ViewportState::viewport_dynamic_scissor_irrelevant())
-            .rasterization_state(RasterizationState::default())
-            .multisample_state(MultisampleState::default())
-            .color_blend_state(ColorBlendState::new(Subpass::from(render_pass.clone(), 0).unwrap().num_color_attachments()).blend_alpha())
-            .render_pass(Subpass::from(render_pass.clone(), 0).unwrap())
-
-
-
-                // stages: stages.into_iter().collect(),
-                // vertex_input_state: Some(vertex_input_state),
-                // input_assembly_state: Some(
-                //     InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip),
-                // ),
-                // viewport_state: Some(ViewportState::viewport_dynamic_scissor_irrelevant()),
-                // rasterization_state: Some(RasterizationState::default()),
-                // multisample_state: Some(MultisampleState::default()),
-                // color_blend_state: Some(
-                //     ColorBlendState::new(subpass.num_color_attachments()).blend_alpha(),
-                // ),
-    };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    let graphics_pipeline = engine.get_graphics_pipeline(
-        vs.clone(),
-        fs.clone(),
-        engine.get_render_pass(),
-        viewport.clone(),
-    );
-
-    let framebuffers = get_framebuffers(engine.swapchain_images.as_slice(), &render_pass);
-
-    let mut engine2 = Some(engine);
-
-    engine2.take().unwrap().run_event_loop(
+    // let engine2 = engine.clone();
+/*
+    engine.run_event_loop(
         framebuffers,
         graphics_pipeline,
         vertex_buffer,
@@ -1005,9 +1093,12 @@ fn main() {
         view,
         sampler,
         uploads,
-        move || {
-            engine2.take().unwrap()
-                .dispatch(
+        closure!(move descriptor_set, move compute_pipeline, || {
+        let engine_mutex = engine_weak.upgrade().unwrap();  // Upgrade the weak reference to a strong reference
+
+        let mut engine_ref = engine_mutex.borrow_mut();  // Obtain a mutable lock
+
+            engine_ref.dispatch(
                     descriptor_set.clone(),
                     compute_pipeline.clone(),
                     1024,
@@ -1017,5 +1108,8 @@ fn main() {
                 .unwrap();
             println!("test");
         }
+            )
     );
+
+ */
 }

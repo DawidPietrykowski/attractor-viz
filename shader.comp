@@ -43,7 +43,7 @@ layout(std140, set = 0, binding=2) uniform shader_data{
 };
 
 layout(push_constant) uniform PushConstants {
-    int a;
+    float a;
 } push_constants;
 
 
@@ -53,10 +53,10 @@ void main() {
     vec4 to_write = vec4(
         float(idx) / 1024.0f,
         float(idy) / 1024.0f,
-        0,
+        push_constants.a,
         1.0);
 
     imageStore(img_output, ivec2(gl_GlobalInvocationID.xy), to_write);
 
-    data1.data[idx] *= push_constants.a + data2.data[0].iterations + iterations;
+    data1.data[idx] *= data2.data[0].iterations + iterations;
 }
