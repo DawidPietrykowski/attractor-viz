@@ -5,9 +5,7 @@ use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Sub
 use vulkano::command_buffer::allocator::{
     StandardCommandBufferAllocator, StandardCommandBufferAllocatorCreateInfo,
 };
-use vulkano::command_buffer::{
-    AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, PrimaryAutoCommandBuffer,
-};
+use vulkano::command_buffer::{AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract};
 use vulkano::descriptor_set::allocator::{
     StandardDescriptorSetAlloc, StandardDescriptorSetAllocator,
 };
@@ -30,10 +28,7 @@ use vulkano::render_pass::RenderPass;
 use vulkano::render_pass::Subpass;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo};
 use vulkano::shader::ShaderModule;
-use vulkano::swapchain::{
-    AcquireError, Surface, Swapchain, SwapchainCreateInfo, SwapchainCreationError,
-    SwapchainPresentInfo,
-};
+use vulkano::swapchain::{acquire_next_image, AcquireError, Surface, Swapchain, SwapchainCreateInfo, SwapchainCreationError, SwapchainPresentInfo};
 use vulkano::sync;
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::{FlushError, GpuFuture};
@@ -508,7 +503,7 @@ impl Engine {
 
     pub fn run_event_loop(
         mut self,
-        framebuffers: Vec<Arc<Framebuffer>>,
+        mut framebuffers: Vec<Arc<Framebuffer>>,
         graphics_pipeline: Arc<GraphicsPipeline>,
         vertex_buffer: Subbuffer<[MyVertex]>,
         render_pass: Arc<RenderPass>,
@@ -516,7 +511,8 @@ impl Engine {
         vs: Arc<ShaderModule>,
         fs: Arc<ShaderModule>,
         texture: Arc<ImageView<ImmutableImage>>,
-        sampler: Arc<Sampler>
+        sampler: Arc<Sampler>,
+        uploads: AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>
     ) {
         use winit::event::{Event, WindowEvent};
         use winit::event_loop::ControlFlow;
@@ -538,9 +534,16 @@ impl Engine {
         let mut command_buffers =
             self.get_command_buffers(&graphics_pipeline, &framebuffers, &vertex_buffer, set.clone());
 
-        let frames_in_flight = self.swapchainimages.len();
-        let mut fences: Vec<Option<Arc<FenceSignalFuture<_>>>> = vec![None; frames_in_flight];
-        let mut previous_fence_i = 0;
+
+        let mut previous_frame_end = Some(
+            uploads
+                .build()
+                .unwrap()
+                .execute(self.queue.clone())
+                .unwrap()
+                .boxed(),
+        );
+
 
         self.event_loop.take().unwrap().run(move |event, _, cf| {
             match event {
@@ -556,7 +559,110 @@ impl Engine {
                 } => {
                     window_resized = true;
                 }
-                Event::MainEventsCleared => {
+                Event::RedrawEventsCleared => {
+                    let dimensions = self
+                        .surface
+                        .object()
+                        .unwrap()
+                        .downcast_ref::<Window>()
+                        .unwrap()
+                        .inner_size();
+
+                    if dimensions.width == 0 || dimensions.height == 0 {
+                        return;
+                    }
+
+                    previous_frame_end.as_mut().unwrap().cleanup_finished();
+
+                    if recreate_swapchain {
+                        let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
+                            image_extent: dimensions.into(),
+                            ..self.swapchain.create_info()
+                        }) {
+                            Ok(r) => r,
+                            Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return,
+                            Err(e) => panic!("failed to recreate swapchain: {e}"),
+                        };
+
+                        self.swapchain = new_swapchain;
+                        framebuffers = get_framebuffers(&new_images, &render_pass);
+                            // window_size_dependent_setup(&new_images, render_pass.clone(), &mut viewport);
+                        recreate_swapchain = false;
+                    }
+
+                    let (image_index, suboptimal, acquire_future) =
+                        match acquire_next_image(self.swapchain.clone(), None) {
+                            Ok(r) => r,
+                            Err(AcquireError::OutOfDate) => {
+                                recreate_swapchain = true;
+                                return;
+                            }
+                            Err(e) => panic!("failed to acquire next image: {e}"),
+                        };
+
+                    if suboptimal {
+                        recreate_swapchain = true;
+                    }
+
+                    let mut builder = AutoCommandBufferBuilder::primary(
+                        &self.command_buffer_allocator,
+                        self.queue.queue_family_index(),
+                        CommandBufferUsage::OneTimeSubmit,
+                    )
+                        .unwrap();
+                    builder
+                        .begin_render_pass(
+                            RenderPassBeginInfo {
+                                clear_values: vec![Some([0.0, 0.0, 1.0, 1.0].into())],
+                                ..RenderPassBeginInfo::framebuffer(
+                                    framebuffers[image_index as usize].clone(),
+                                )
+                            },
+                            SubpassContents::Inline,
+                        )
+                        .unwrap()
+                        .set_viewport(0, [viewport.clone()].into_iter())
+                        .bind_pipeline_graphics(graphics_pipeline.clone())
+                        .bind_descriptor_sets(
+                            PipelineBindPoint::Graphics,
+                            graphics_pipeline.layout().clone(),
+                            0,
+                            set.clone(),
+                        )
+                        .bind_vertex_buffers(0, vertex_buffer.clone())
+                        .draw(vertex_buffer.len() as u32, 1, 0, 0)
+                        .unwrap()
+                        .end_render_pass()
+                        .unwrap();
+                    let command_buffer = builder.build().unwrap();
+
+                    let future = previous_frame_end
+                        .take()
+                        .unwrap()
+                        .join(acquire_future)
+                        .then_execute(self.queue.clone(), command_buffer)
+                        .unwrap()
+                        .then_swapchain_present(
+                            self.queue.clone(),
+                            SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
+                        )
+                        .then_signal_fence_and_flush();
+
+                    match future {
+                        Ok(future) => {
+                            previous_frame_end = Some(future.boxed());
+                        }
+                        Err(FlushError::OutOfDate) => {
+                            recreate_swapchain = true;
+                            previous_frame_end = Some(sync::now(self.device.clone()).boxed());
+                        }
+                        Err(e) => {
+                            println!("failed to flush future: {e}");
+                            previous_frame_end = Some(sync::now(self.device.clone()).boxed());
+                        }
+                    }
+
+                    /*
                     if window_resized || recreate_swapchain {
                         recreate_swapchain = false;
 
@@ -662,6 +768,7 @@ impl Engine {
                     };
 
                     previous_fence_i = image_i;
+                    */
                 }
                 _ => (),
             }
@@ -1018,6 +1125,7 @@ fn main() {
         vs,
         fs,
         texture,
-        sampler
+        sampler,
+        uploads
     );
 }
