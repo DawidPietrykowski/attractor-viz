@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::io::Cursor;
+use std::ops::Not;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time;
 use closure::closure;
 
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -35,7 +37,7 @@ use vulkano::swapchain::{acquire_next_image, AcquireError, Surface, Swapchain, S
 use vulkano::{render_pass, sync};
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::{FlushError, GpuFuture};
-use winit::event_loop::EventLoop;
+use winit::event_loop::{ControlFlow, EventLoop};
 use winit::window::Window;
 use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
 use vulkano::pipeline::graphics::color_blend::ColorBlendState;
@@ -44,6 +46,8 @@ use vulkano::pipeline::graphics::rasterization::RasterizationState;
 use vulkano::pipeline::graphics::vertex_input::Vertex;
 use vulkano::pipeline::layout::{PipelineLayoutCreateInfo, PushConstantRange};
 use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
+use winit::event;
+use winit::event::{DeviceEvent, Event, WindowEvent};
 use winit::platform::run_return::EventLoopExtRunReturn;
 
 #[derive(BufferContents, Vertex)]
@@ -100,6 +104,7 @@ struct Engine {
     previous_frame_end: Option<Box<dyn GpuFuture>>,
     image: Arc<StorageImage>,
     image_view: Arc<ImageView<StorageImage>>,
+    recreate_swapchain: bool,
 }
 
 impl Engine {
@@ -501,9 +506,6 @@ impl Engine {
         );
 
 
-
-
-
         Engine {
             device,
             memory_allocator,
@@ -522,7 +524,8 @@ impl Engine {
             set,
             previous_frame_end,
             image,
-            image_view
+            image_view,
+            recreate_swapchain: false
         }
     }
 
@@ -558,7 +561,6 @@ impl Engine {
         I: IntoIterator<Item = T>,
         I::IntoIter: ExactSizeIterator,
     {
-        use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage};
         Buffer::from_iter(
             &self.memory_allocator,
             BufferCreateInfo {
@@ -583,7 +585,6 @@ impl Engine {
     where
         T: BufferContents,
     {
-        use vulkano::memory::allocator::AllocationCreateInfo;
         Buffer::from_data(
             &self.memory_allocator,
             BufferCreateInfo {
@@ -651,6 +652,7 @@ impl Engine {
     where
         Pc: BufferContents,
     {
+        println!("dispatch start");
         let work_group_counts = [worker_count_1d, worker_count_1d, 1];
 
         let mut command_buffer = self.create_command_buffer_builder();
@@ -668,11 +670,12 @@ impl Engine {
 
         let command_buffer = command_buffer.build().unwrap();
 
-        sync::now(self.device.clone())
+        let res = sync::now(self.device.clone())
             .then_execute(self.queue.clone(), command_buffer)
             .unwrap()
             .then_signal_fence_and_flush()
-            .unwrap()
+            .unwrap();
+        return res;
     }
 
     pub fn get_render_pass(&self) -> Arc<RenderPass> {
@@ -762,161 +765,160 @@ impl Engine {
             .collect()
     }
 
-    pub fn run_event_loop<F>(
-        mut self,
-        mut framebuffers: Vec<Arc<Framebuffer>>,
-        graphics_pipeline: Arc<GraphicsPipeline>,
-        vertex_buffer: Subbuffer<[MyVertex]>,
-        render_pass: Arc<RenderPass>,
-        mut viewport: Viewport,
-        vs: Arc<ShaderModule>,
-        fs: Arc<ShaderModule>,
-        texture: Arc<ImageView<StorageImage>>,
-        sampler: Arc<Sampler>,
-        uploads: AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        mut function: F
-    )
-        where
-            F: 'static + FnMut()
-    {
-        use winit::event::{Event, WindowEvent};
-        use winit::event_loop::ControlFlow;
+    pub fn handle_refresh(&mut self,
+                          event: Event<()>,
+                         cf: &mut ControlFlow
+    ) {
 
-        // let mut window_resized = false;
-        // let mut recreate_swapchain = false;
+        match event {
+            Event::RedrawEventsCleared => {
+                // println!("handle_refresh start {:?}", event);
+                let dimensions = self
+                    .surface
+                    .object()
+                    .unwrap()
+                    .downcast_ref::<Window>()
+                    .unwrap()
+                    .inner_size();
 
-
-
-
-        // self.event_loop.take().unwrap().run(move |event, _, cf| {
-        //     function();
-        //     match event {
-        //         Event::WindowEvent {
-        //             event: WindowEvent::CloseRequested,
-        //             ..
-        //         } => {
-        //             *cf = ControlFlow::Exit;
-        //         }
-        //         Event::WindowEvent {
-        //             event: WindowEvent::Resized(_),
-        //             ..
-        //         } => {
-        //             window_resized = true;
-        //         }
-        //         Event::RedrawEventsCleared => if self.HandleRefresh(framebuffers, graphics_pipeline, vertex_buffer, &render_pass, viewport, recreate_swapchain, set, previous_frame_end) { return; }
-        //         _ => (),
-        //     }
-        // });
-    }
-
-    pub fn HandleRefresh(&mut self,
-                         // mut framebuffers: Vec<Arc<Framebuffer>>, graphics_pipeline: Arc<GraphicsPipeline>, vertex_buffer: Subbuffer<[MyVertex]>, render_pass: &Arc<RenderPass>, mut viewport: Viewport,
-                         mut recreate_swapchain: bool
-                         // set: Arc<PersistentDescriptorSet>, mut previous_frame_end: Option<Box<dyn GpuFuture>>
-    )
-        -> bool {
-        let dimensions = self
-            .surface
-            .object()
-            .unwrap()
-            .downcast_ref::<Window>()
-            .unwrap()
-            .inner_size();
-
-        if dimensions.width == 0 || dimensions.height == 0 {
-            return true;
-        }
-
-        self.previous_frame_end.as_mut().unwrap().cleanup_finished();
-
-        if recreate_swapchain {
-            let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
-                image_extent: dimensions.into(),
-                ..self.swapchain.create_info()
-            }) {
-                Ok(r) => r,
-                Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => return true,
-                Err(e) => panic!("failed to recreate swapchain: {e}"),
-            };
-
-            self.swapchain = new_swapchain;
-            self.framebuffers = Engine::get_framebuffers(&new_images, &self.render_pass);
-            // window_size_dependent_setup(&new_images, render_pass.clone(), &mut viewport);
-            recreate_swapchain = false;
-        }
-
-        let (image_index, suboptimal, acquire_future) =
-            match acquire_next_image(self.swapchain.clone(), None) {
-                Ok(r) => r,
-                Err(AcquireError::OutOfDate) => {
-                    recreate_swapchain = true;
-                    return true;
+                if dimensions.width == 0 || dimensions.height == 0 {
+                    println!("dimensions.width == 0 || dimensions.height == 0");
+                    return;
                 }
-                Err(e) => panic!("failed to acquire next image: {e}"),
-            };
 
-        if suboptimal {
-            recreate_swapchain = true;
-        }
+                self.previous_frame_end.as_mut().unwrap().cleanup_finished();
 
-        let mut builder = AutoCommandBufferBuilder::primary(
-            &self.command_buffer_allocator,
-            self.queue.queue_family_index(),
-            CommandBufferUsage::OneTimeSubmit,
-        )
-            .unwrap();
-        builder
-            .begin_render_pass(
-                RenderPassBeginInfo {
-                    clear_values: vec![Some([0.0, 0.0, 1.0, 1.0].into())],
-                    ..RenderPassBeginInfo::framebuffer(
-                        self.framebuffers[image_index as usize].clone(),
+                if self.recreate_swapchain {
+                    let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
+                        image_extent: dimensions.into(),
+                        ..self.swapchain.create_info()
+                    }) {
+                        Ok(r) => {
+                            // println!("recreate_swapchain Ok");
+                            r
+                        },
+                        Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => {
+                            println!("recreate_swapchain ImageExtentNotSupported");
+                            return
+                        },
+                        Err(e) => panic!("failed to recreate swapchain: {e}"),
+                    };
+
+                    self.swapchain = new_swapchain;
+                    self.framebuffers = Engine::get_framebuffers(&new_images, &self.render_pass);
+                    // window_size_dependent_setup(&new_images, render_pass.clone(), &mut viewport);
+                    self.recreate_swapchain = false;
+                }
+
+                let (image_index, suboptimal, acquire_future) =
+                    match acquire_next_image(self.swapchain.clone(), None) {
+                        Ok(r) => {
+                            // println!("acquire_next_image Ok");
+                            r
+                        },
+                        Err(AcquireError::OutOfDate) => {
+                            // println!("acquire_next_image AcquireError::OutOfDate");
+                            self.recreate_swapchain = true;
+                            return;
+                        }
+                        Err(e) => panic!("failed to acquire next image: {e}"),
+                    };
+
+                if suboptimal {
+                    self.recreate_swapchain = true;
+                }
+
+                let mut builder = AutoCommandBufferBuilder::primary(
+                    &self.command_buffer_allocator,
+                    self.queue.queue_family_index(),
+                    CommandBufferUsage::OneTimeSubmit,
+                )
+                    .unwrap();
+                builder
+                    .begin_render_pass(
+                        RenderPassBeginInfo {
+                            clear_values: vec![Some([0.0, 0.0, 1.0, 1.0].into())],
+                            ..RenderPassBeginInfo::framebuffer(
+                                self.framebuffers[image_index as usize].clone(),
+                            )
+                        },
+                        SubpassContents::Inline,
                     )
-                },
-                SubpassContents::Inline,
-            )
-            .unwrap()
-            .set_viewport(0, [self.viewport.clone()].into_iter())
-            .bind_pipeline_graphics(self.graphics_pipeline.clone())
-            .bind_descriptor_sets(
-                PipelineBindPoint::Graphics,
-                self.graphics_pipeline.layout().clone(),
-                0,
-                self.set.clone(),
-            )
-            .bind_vertex_buffers(0, self.vertex_buffer.clone())
-            .draw(self.vertex_buffer.len() as u32, 1, 0, 0)
-            .unwrap()
-            .end_render_pass()
-            .unwrap();
-        let command_buffer = builder.build().unwrap();
+                    .unwrap()
+                    .set_viewport(0, [self.viewport.clone()].into_iter())
+                    .bind_pipeline_graphics(self.graphics_pipeline.clone())
+                    .bind_descriptor_sets(
+                        PipelineBindPoint::Graphics,
+                        self.graphics_pipeline.layout().clone(),
+                        0,
+                        self.set.clone(),
+                    )
+                    .bind_vertex_buffers(0, self.vertex_buffer.clone())
+                    .draw(self.vertex_buffer.len() as u32, 1, 0, 0)
+                    .unwrap()
+                    .end_render_pass()
+                    .unwrap();
+                let command_buffer = builder.build().unwrap();
 
-        let future = self.previous_frame_end
-            .take()
-            .unwrap()
-            .join(acquire_future)
-            .then_execute(self.queue.clone(), command_buffer)
-            .unwrap()
-            .then_swapchain_present(
-                self.queue.clone(),
-                SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
-            )
-            .then_signal_fence_and_flush();
+                // println!("Future Start");
+                let future = self.previous_frame_end
+                    .take()
+                    .unwrap()
+                    .join(acquire_future)
+                    .then_execute(self.queue.clone(), command_buffer)
+                    .unwrap()
+                    .then_swapchain_present(
+                        self.queue.clone(),
+                        SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
+                    )
+                    .then_signal_fence_and_flush();
 
-        match future {
-            Ok(future) => {
-                self.previous_frame_end = Some(future.boxed());
+                match future {
+                    Ok(future) => {
+                        // println!("Future OK");
+                        self.previous_frame_end = Some(future.boxed());
+                    }
+                    Err(FlushError::OutOfDate) => {
+                        println!("Future FlushError::OutOfDate");
+                        self.recreate_swapchain = true;
+                        self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
+                    }
+                    Err(e) => {
+                        println!("failed to flush future: {e}");
+                        self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
+                    }
+                }
+                // println!("handle_refresh end");
+            },
+            // Event::MainEventsCleared => println!("Event::MainEventsCleared {:?}", event),
+            // Event::LoopDestroyed => println!("Event::LoopDestroyed {:?}", event),
+            // Event::Resumed => println!("Event::Resumed {:?}", event),
+            // Event::Suspended => println!("Event::Suspended {:?}", event),
+            // Event::UserEvent(..) => println!("Event::UserEvent {:?}", event),
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                println!("WindowEvent::CloseRequested {:?}", event);
+                *cf = ControlFlow::Exit;
             }
-            Err(FlushError::OutOfDate) => {
-                recreate_swapchain = true;
-                self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
-            }
-            Err(e) => {
-                println!("failed to flush future: {e}");
-                self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                println!("WindowEvent::Resized {:?}", event);
+                self.recreate_swapchain = true;
+            },
+            // Event::WindowEvent {..} => println!("Event::WindowEvent {:?}", event),
+            // Event::DeviceEvent {..} => println!("Event::DeviceEvent {:?}", event),
+            // Event::NewEvents {..} => println!("Event::NewEvents {:?}", event),
+            // Event::RedrawRequested {..} => println!("Event::RedrawRequested {:?}", event),
+            _ => {
+                // println!("{:?}", event);
             }
         }
-        false
+
+
     }
 }
 
@@ -985,44 +987,41 @@ fn main() {
         ], // 0 is the binding
     );
 
-    push_constants.a = 0.0;
-        engine
-            .dispatch(
-                descriptor_set.clone(),
-                compute_pipeline.clone(),
-                1024,
-                push_constants,
-            )
-            .wait(None)
-            .unwrap();
-    ;
-    let mut content = data_buffer.read().unwrap();
-    for (n, val) in content.iter().enumerate() {
-        // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32);
-    }
-    drop(content);
-    push_constants.a = 0.0;
-    engine
-        .dispatch(
-            descriptor_set.clone(),
-            compute_pipeline.clone(),
-            64,
-            push_constants,
-        )
-        .wait(None)
-        .unwrap();
-    let content = data_buffer.read().unwrap();
-
-    for (n, val) in content.iter().enumerate() {
-        // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32 * 15);
-    }
-    drop(content);
+    // push_constants.a = 0.0;
+    //     engine
+    //         .dispatch(
+    //             descriptor_set.clone(),
+    //             compute_pipeline.clone(),
+    //             1024,
+    //             push_constants,
+    //         )
+    //         .wait(None)
+    //         .unwrap();
+    // ;
+    // let mut content = data_buffer.read().unwrap();
+    // for (n, val) in content.iter().enumerate() {
+    //     // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32);
+    // }
+    // drop(content);
+    // push_constants.a = 0.0;
+    // engine
+    //     .dispatch(
+    //         descriptor_set.clone(),
+    //         compute_pipeline.clone(),
+    //         64,
+    //         push_constants,
+    //     )
+    //     .wait(None)
+    //     .unwrap();
+    // let content = data_buffer.read().unwrap();
+    //
+    // for (n, val) in content.iter().enumerate() {
+    //     // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32 * 15);
+    // }
+    // drop(content);
 
     println!("Everything succeeded!");
 
-
-    let mut window_resized = false;
-    let mut recreate_swapchain = false;
 
 
     use winit::event::{Event, WindowEvent};
@@ -1033,72 +1032,37 @@ fn main() {
         up,
         down
     }
+    engine
+        .dispatch(
+            descriptor_set.clone(),
+            compute_pipeline.clone(),
+            1024,
+            push_constants,
+        )
+        .wait(None)
+        .unwrap();
 
     let mut dir: dir = dir::up;
+    use std::{thread, time};
+    let mut last_time = time::Instant::now();
     engine.event_loop.take().unwrap().run(move |event, _, cf| {
-        match dir {
-            dir::up => push_constants.a += 0.005,
-            dir::down => push_constants.a -= 0.005,
-        }
-        if(push_constants.a > 1.0){
-            dir = dir::down;
-        }
-        if(push_constants.a < 0.0){
-            dir = dir::up;
-        }
-
-        engine
-            .dispatch(
-                descriptor_set.clone(),
-                compute_pipeline.clone(),
-                1024,
-                push_constants,
-            )
-            .wait(None)
-            .unwrap();
-
-        match event {
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => {
-                *cf = ControlFlow::Exit;
+        if event == Event::RedrawEventsCleared{
+            println!("push_constants.a {}", push_constants.a);
+            match dir {
+                dir::up => push_constants.a += 0.005,
+                dir::down => push_constants.a -= 0.005,
             }
-            Event::WindowEvent {
-                event: WindowEvent::Resized(_),
-                ..
-            } => {
-                window_resized = true;
+            if push_constants.a > 1.0 {
+                push_constants.a = 1.0;
+                dir = dir::down;
             }
-            Event::RedrawEventsCleared => if engine.HandleRefresh(recreate_swapchain) { return; }
-            _ => (),
-        }
-    });
+            if push_constants.a < 0.0 {
+                push_constants.a = 0.0;
+                dir = dir::up;
+            }
 
-
-
-
-
-
-    // let engine2 = engine.clone();
-/*
-    engine.run_event_loop(
-        framebuffers,
-        graphics_pipeline,
-        vertex_buffer,
-        render_pass,
-        viewport,
-        vs,
-        fs,
-        view,
-        sampler,
-        uploads,
-        closure!(move descriptor_set, move compute_pipeline, || {
-        let engine_mutex = engine_weak.upgrade().unwrap();  // Upgrade the weak reference to a strong reference
-
-        let mut engine_ref = engine_mutex.borrow_mut();  // Obtain a mutable lock
-
-            engine_ref.dispatch(
+            engine
+                .dispatch(
                     descriptor_set.clone(),
                     compute_pipeline.clone(),
                     1024,
@@ -1106,10 +1070,11 @@ fn main() {
                 )
                 .wait(None)
                 .unwrap();
-            println!("test");
-        }
-            )
-    );
 
- */
+            println!("Time ms: {}", (time::Instant::now() - last_time).as_millis());
+
+            last_time = time::Instant::now();
+        }
+        engine.handle_refresh(event, cf);
+    });
 }
