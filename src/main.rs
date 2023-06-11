@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time;
 use closure::closure;
+use rand::Rng;
 
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::allocator::{
@@ -46,6 +47,7 @@ use vulkano::pipeline::graphics::rasterization::RasterizationState;
 use vulkano::pipeline::graphics::vertex_input::Vertex;
 use vulkano::pipeline::layout::{PipelineLayoutCreateInfo, PushConstantRange};
 use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
+use winit::dpi::PhysicalSize;
 use winit::event;
 use winit::event::{DeviceEvent, Event, WindowEvent};
 use winit::platform::run_return::EventLoopExtRunReturn;
@@ -83,6 +85,11 @@ struct ShaderObject {
     mouse_movement: [f32; 2], // 4 * 2  80
 }
 
+#[derive(BufferContents, Clone, Copy)]
+#[repr(C)]
+struct AttractorObject {
+    position: [f32; 4],
+}
 
 // #[derive(Copy, Clone)]
 struct Engine {
@@ -134,6 +141,7 @@ impl Engine {
 
         let event_loop = EventLoop::new(); // ignore this for now
         let surface = WindowBuilder::new()
+            .with_inner_size(PhysicalSize::new(1024, 1024))
             .build_vk_surface(&event_loop, instance.clone())
             .unwrap();
 
@@ -317,7 +325,7 @@ impl Engine {
 
             void main() {
                 gl_Position = vec4(position, 0.0, 1.0);
-                tex_coords = position + vec2(0.5);
+                tex_coords = (position + vec2(1.0)) / 2;
             }
             "
         }
@@ -343,16 +351,16 @@ impl Engine {
 
         let vertices = [
             MyVertex {
-                position: [-0.5, -0.5],
+                position: [-1.0, -1.0],
             },
             MyVertex {
-                position: [-0.5, 0.5],
+                position: [-1.0, 1.0],
             },
             MyVertex {
-                position: [0.5, -0.5],
+                position: [1.0, -1.0],
             },
             MyVertex {
-                position: [0.5, 0.5],
+                position: [1.0, 1.0],
             },
         ];
 
@@ -429,7 +437,7 @@ impl Engine {
             SamplerCreateInfo {
                 mag_filter: Filter::Linear,
                 min_filter: Filter::Linear,
-                address_mode: [SamplerAddressMode::Repeat; 3],
+                address_mode: [SamplerAddressMode::ClampToEdge; 3],
                 ..Default::default()
             },
         )
@@ -646,14 +654,14 @@ impl Engine {
         &self,
         descriptor_set: Arc<PersistentDescriptorSet>,
         compute_pipeline: Arc<ComputePipeline>,
-        worker_count_1d: u32,
+        worker_counts: [u32; 3],
         push_constants: Pc,
     ) -> FenceSignalFuture<CommandBufferExecFuture<NowFuture>>
     where
         Pc: BufferContents,
     {
         println!("dispatch start");
-        let work_group_counts = [worker_count_1d, worker_count_1d, 1];
+        let work_group_counts = worker_counts;
 
         let mut command_buffer = self.create_command_buffer_builder();
         command_buffer
@@ -925,30 +933,38 @@ impl Engine {
 fn main() {
     let mut engine: Engine = Engine::new();
 
-    use vulkano::format::Format;
-    use vulkano::image::{ImageDimensions, StorageImage};
-
-
-    // let view = ImageView::new_default(image.clone()).unwrap();
-
-    mod cs {
+    mod cs_o {
         vulkano_shaders::shader! {
             ty: "compute",
-            path: "shader.comp"
+            path: "attractors.comp"
         }
     }
 
-    let compute_pipeline = engine
-        .create_pipeline(cs::load(engine.device.clone()).expect("failed to create shader module"));
-    let mut push_constants = cs::PushConstants {
-        a: 0.0 as f32,
+    mod cs_p {
+        vulkano_shaders::shader! {
+            ty: "compute",
+            path: "attractors_pixel.comp"
+        }
+    }
+
+    let compute_pipeline_object = engine
+        .create_pipeline(cs_o::load(engine.device.clone()).expect("failed to create shader module"));
+    let compute_pipeline_pixel = engine
+        .create_pipeline(cs_p::load(engine.device.clone()).expect("failed to create shader module"));
+
+
+    let push_constants_object = cs_o::PushConstants {
+        a: 1.5 as f32,
+    };
+    let mut push_constants_pixel = cs_p::PushConstants {
+        _pass: 0 as i32,
     };
 
     let my_struct = ShaderObject {
         camera_position: [0.0, 0.0, 0.0, 0.0],
         camera_rotation: [0.0, 0.0, 0.0, 0.0],
         _PixelOffset: [0.0, 0.0],
-        screenSize: [0, 0],
+        screenSize: [1024, 1024],
         iterations: 5,
         _Seed: 0.0,
         objectcount: 0,
@@ -958,122 +974,99 @@ fn main() {
         mouse_movement: [0.0, 0.0],
     };
 
-    let struct_buffer = engine.create_buffer_from_iter(
-        [my_struct.clone()],
+    let mut rng = rand::thread_rng();
+    let mul: f32 = 25.0;
+
+    // const ATTRACTOR_COUNT: usize = 1_000_000;
+    const ATTRACTOR_COUNT: usize = 20000;
+    let mut attractor_objects: Vec<AttractorObject> = Vec::with_capacity(ATTRACTOR_COUNT);
+    for _ in 0..ATTRACTOR_COUNT {
+        attractor_objects.push(AttractorObject{position: [(rng.gen::<f32>() - 0.5) * mul,
+            (rng.gen::<f32>() - 0.5) * mul, (rng.gen::<f32>() - 0.5) * mul, 0.0]});
+    }
+
+    let object_buffer = engine.create_buffer_from_iter(
+        attractor_objects,
         BufferUsage::STORAGE_BUFFER,
         MemoryUsage::Upload,
     );
+
+    // let struct_buffer = engine.create_buffer_from_iter(
+    //     [my_struct.clone()],
+    //     BufferUsage::STORAGE_BUFFER,
+    //     MemoryUsage::Upload,
+    // );
 
     let shader_data_buffer = engine.create_buffer_from_data(
         my_struct.clone(),
         BufferUsage::UNIFORM_BUFFER,
         MemoryUsage::Upload,
     );
-    let data_iter = 0..65536u32;
-    let data_buffer =
-        engine.create_buffer_from_iter(data_iter, BufferUsage::STORAGE_BUFFER, MemoryUsage::Upload);
+    // let data_iter = 0..65536u32;
+    // let data_buffer =
+    //     engine.create_buffer_from_iter(data_iter, BufferUsage::STORAGE_BUFFER, MemoryUsage::Upload);
 
     // let image_data_buffer = engine.create_buffer_from_iter((0..1024 * 1024 * 4).map(|_| 0u8),
     //                                                        BufferUsage::TRANSFER_DST,
     //                                                        MemoryUsage::Download);
 
-    let descriptor_set = engine.create_descriptor_set(
-        compute_pipeline.clone(),
+    let descriptor_set_object = engine.create_descriptor_set(
+        compute_pipeline_object.clone(),
         [
-            WriteDescriptorSet::buffer(0, data_buffer.clone()),
-            WriteDescriptorSet::buffer(1, struct_buffer.clone()),
+            WriteDescriptorSet::buffer(1, object_buffer.clone()),
             WriteDescriptorSet::buffer(2, shader_data_buffer.clone()),
             WriteDescriptorSet::image_view(4, engine.image_view.clone()),
-        ], // 0 is the binding
+        ],
+    );
+    let descriptor_set_pixel = engine.create_descriptor_set(
+        compute_pipeline_pixel.clone(),
+        [
+            WriteDescriptorSet::image_view(4, engine.image_view.clone()),
+        ],
     );
 
-    // push_constants.a = 0.0;
-    //     engine
-    //         .dispatch(
-    //             descriptor_set.clone(),
-    //             compute_pipeline.clone(),
-    //             1024,
-    //             push_constants,
-    //         )
-    //         .wait(None)
-    //         .unwrap();
-    // ;
-    // let mut content = data_buffer.read().unwrap();
-    // for (n, val) in content.iter().enumerate() {
-    //     // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32);
-    // }
-    // drop(content);
-    // push_constants.a = 0.0;
-    // engine
-    //     .dispatch(
-    //         descriptor_set.clone(),
-    //         compute_pipeline.clone(),
-    //         64,
-    //         push_constants,
-    //     )
-    //     .wait(None)
-    //     .unwrap();
-    // let content = data_buffer.read().unwrap();
-    //
-    // for (n, val) in content.iter().enumerate() {
-    //     // assert_eq!(*val, n as u32 * (push_constants.a + 5 + 5) as u32 * 15);
-    // }
-    // drop(content);
-
-    println!("Everything succeeded!");
-
-
-
-    use winit::event::{Event, WindowEvent};
-    use winit::event_loop::ControlFlow;
-
-
-    enum dir {
-        up,
-        down
-    }
     engine
         .dispatch(
-            descriptor_set.clone(),
-            compute_pipeline.clone(),
-            1024,
-            push_constants,
+            descriptor_set_pixel.clone(),
+            compute_pipeline_pixel.clone(),
+            [128, 128, 1],
+            push_constants_pixel,
         )
         .wait(None)
         .unwrap();
 
-    let mut dir: dir = dir::up;
-    use std::{thread, time};
     let mut last_time = time::Instant::now();
+
     engine.event_loop.take().unwrap().run(move |event, _, cf| {
         if event == Event::RedrawEventsCleared{
-            println!("push_constants.a {}", push_constants.a);
-            match dir {
-                dir::up => push_constants.a += 0.005,
-                dir::down => push_constants.a -= 0.005,
-            }
-            if push_constants.a > 1.0 {
-                push_constants.a = 1.0;
-                dir = dir::down;
-            }
-            if push_constants.a < 0.0 {
-                push_constants.a = 0.0;
-                dir = dir::up;
-            }
+            // let content = object_buffer.read().unwrap();
+            // println!("x1: {}", content.iter().next().unwrap().position[0]);
+            // drop(content);
 
             engine
                 .dispatch(
-                    descriptor_set.clone(),
-                    compute_pipeline.clone(),
-                    1024,
-                    push_constants,
+                    descriptor_set_object.clone(),
+                    compute_pipeline_object.clone(),
+                    [ATTRACTOR_COUNT as u32, 1, 1],
+                    push_constants_object,
                 )
                 .wait(None)
                 .unwrap();
 
+            engine
+                .dispatch(
+                    descriptor_set_pixel.clone(),
+                    compute_pipeline_pixel.clone(),
+                    [128, 128, 1],
+                    push_constants_pixel,
+                )
+                .wait(None)
+                .unwrap();
             println!("Time ms: {}", (time::Instant::now() - last_time).as_millis());
 
             last_time = time::Instant::now();
+
+            push_constants_pixel._pass += 1;
         }
         engine.handle_refresh(event, cf);
     });
