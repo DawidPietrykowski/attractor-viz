@@ -112,6 +112,7 @@ struct Engine {
     image: Arc<StorageImage>,
     image_view: Arc<ImageView<StorageImage>>,
     recreate_swapchain: bool,
+    dimensions: PhysicalSize<u32>
 }
 
 impl Engine {
@@ -403,35 +404,7 @@ impl Engine {
             Some(queue.queue_family_index()),
         )
             .unwrap();
-        //
-        //
-        // let texture = {
-        //     let png_bytes = include_bytes!("image_img.png").to_vec();
-        //     let cursor = Cursor::new(png_bytes);
-        //     let decoder = png::Decoder::new(cursor);
-        //     let mut reader = decoder.read_info().unwrap();
-        //     let info = reader.info();
-        //     let dimensions = ImageDimensions::Dim2d {
-        //         width: info.width,
-        //         height: info.height,
-        //         array_layers: 1,
-        //     };
-        //     let mut image_data = Vec::new();
-        //     image_data.resize((info.width * info.height * 4) as usize, 0);
-        //     reader.next_frame(&mut image_data).unwrap();
-        //
-        //     let image = ImmutableImage::from_iter(
-        //         &memory_allocator,
-        //         image_data,
-        //         dimensions,
-        //         MipmapsCount::One,
-        //         vulkano::format::Format::R8G8B8A8_SRGB,
-        //         &mut uploads,
-        //     )
-        //         .unwrap();
-            // ImageView::new_default(image).unwrap()
-        // };
-        //
+
         let sampler = Sampler::new(
             device.clone(),
             SamplerCreateInfo {
@@ -461,10 +434,6 @@ impl Engine {
             let vertex_input_state = MyVertex::per_vertex()
                 .definition(&vs.input_interface())
                 .unwrap();
-            // let stages = [
-            //     PipelineShaderStageCreateInfo::entry_point(vs),
-            //     PipelineShaderStageCreateInfo::entry_point(fs),
-            // ];
             GraphicsPipeline::start()
                 .vertex_input_state(vertex_input_state)
                 .input_assembly_state(InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip))
@@ -474,7 +443,6 @@ impl Engine {
                 .color_blend_state(ColorBlendState::new(Subpass::from(render_pass.clone(), 0).unwrap().num_color_attachments()).blend_alpha())
                 .render_pass(Subpass::from(render_pass.clone(), 0).unwrap())
         };
-
 
 
         let graphics_pipeline = Engine::get_graphics_pipeline(
@@ -533,7 +501,8 @@ impl Engine {
             previous_frame_end,
             image,
             image_view,
-            recreate_swapchain: false
+            recreate_swapchain: false,
+            dimensions
         }
     }
 
@@ -650,19 +619,28 @@ impl Engine {
         .unwrap()
     }
 
-    pub fn dispatch<Pc>(
+    pub fn dispatch(
         &self,
-        descriptor_set: Arc<PersistentDescriptorSet>,
-        compute_pipeline: Arc<ComputePipeline>,
-        worker_counts: [u32; 3],
-        push_constants: Pc,
+        // descriptor_set: Arc<PersistentDescriptorSet>,
+        // compute_pipeline: Arc<ComputePipeline>,
+        // worker_counts: [u32; 3],
+        // push_constants: Pc,
+        command_buffer: Arc<PrimaryAutoCommandBuffer>
     ) -> FenceSignalFuture<CommandBufferExecFuture<NowFuture>>
-    where
-        Pc: BufferContents,
     {
         println!("dispatch start");
-        let work_group_counts = worker_counts;
 
+        // let command_buffer = self.create_command_buffer(descriptor_set, compute_pipeline, worker_counts, push_constants);
+
+        let res = sync::now(self.device.clone())
+            .then_execute(self.queue.clone(), command_buffer)
+            .unwrap()
+            .then_signal_fence_and_flush()
+            .unwrap();
+        return res;
+    }
+
+    pub fn create_command_buffer<Pc>(&self, descriptor_set: Arc<PersistentDescriptorSet>, compute_pipeline: Arc<ComputePipeline>, worker_counts: [u32; 3], push_constants: Pc) -> PrimaryAutoCommandBuffer where Pc: BufferContents {
         let mut command_buffer = self.create_command_buffer_builder();
         command_buffer
             .bind_pipeline_compute(compute_pipeline.clone())
@@ -673,17 +651,10 @@ impl Engine {
                 descriptor_set,
             )
             .push_constants(compute_pipeline.layout().clone(), 0, push_constants)
-            .dispatch(work_group_counts)
+            .dispatch(worker_counts)
             .unwrap();
 
-        let command_buffer = command_buffer.build().unwrap();
-
-        let res = sync::now(self.device.clone())
-            .then_execute(self.queue.clone(), command_buffer)
-            .unwrap()
-            .then_signal_fence_and_flush()
-            .unwrap();
-        return res;
+        command_buffer.build().unwrap()
     }
 
     pub fn get_render_pass(&self) -> Arc<RenderPass> {
@@ -781,15 +752,7 @@ impl Engine {
         match event {
             Event::RedrawEventsCleared => {
                 // println!("handle_refresh start {:?}", event);
-                let dimensions = self
-                    .surface
-                    .object()
-                    .unwrap()
-                    .downcast_ref::<Window>()
-                    .unwrap()
-                    .inner_size();
-
-                if dimensions.width == 0 || dimensions.height == 0 {
+                if self.dimensions.width == 0 || self.dimensions.height == 0 {
                     println!("dimensions.width == 0 || dimensions.height == 0");
                     return;
                 }
@@ -798,7 +761,7 @@ impl Engine {
 
                 if self.recreate_swapchain {
                     let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
-                        image_extent: dimensions.into(),
+                        image_extent: self.dimensions.into(),
                         ..self.swapchain.create_info()
                     }) {
                         Ok(r) => {
@@ -916,6 +879,13 @@ impl Engine {
             } => {
                 println!("WindowEvent::Resized {:?}", event);
                 self.recreate_swapchain = true;
+                self.dimensions = self
+                    .surface
+                    .object()
+                    .unwrap()
+                    .downcast_ref::<Window>()
+                    .unwrap()
+                    .inner_size();
             },
             // Event::WindowEvent {..} => println!("Event::WindowEvent {:?}", event),
             // Event::DeviceEvent {..} => println!("Event::DeviceEvent {:?}", event),
@@ -978,7 +948,7 @@ fn main() {
     let mul: f32 = 25.0;
 
     // const ATTRACTOR_COUNT: usize = 1_000_000;
-    const ATTRACTOR_COUNT: usize = 20000;
+    const ATTRACTOR_COUNT: usize = 200;
     let mut attractor_objects: Vec<AttractorObject> = Vec::with_capacity(ATTRACTOR_COUNT);
     for _ in 0..ATTRACTOR_COUNT {
         attractor_objects.push(AttractorObject{position: [(rng.gen::<f32>() - 0.5) * mul,
@@ -1025,15 +995,33 @@ fn main() {
         ],
     );
 
+    let pixel_command_buffer = Arc::new(engine.create_command_buffer(
+        descriptor_set_pixel.clone(),
+        compute_pipeline_pixel.clone(),
+        [128, 128, 1],
+        push_constants_pixel,
+    ));
+
     engine
-        .dispatch(
-            descriptor_set_pixel.clone(),
-            compute_pipeline_pixel.clone(),
-            [128, 128, 1],
-            push_constants_pixel,
-        )
+        .dispatch(pixel_command_buffer)
         .wait(None)
         .unwrap();
+
+
+    let pixel_command_buffer = Arc::new(engine.create_command_buffer(
+        descriptor_set_pixel.clone(),
+        compute_pipeline_pixel.clone(),
+        [128, 128, 1],
+        push_constants_pixel,
+    ));
+
+
+    let object_command_buffer = Arc::new(engine.create_command_buffer(
+        descriptor_set_object.clone(),
+        compute_pipeline_object.clone(),
+        [ATTRACTOR_COUNT as u32, 1, 1],
+        push_constants_object,
+    ));
 
     let mut last_time = time::Instant::now();
 
@@ -1042,26 +1030,25 @@ fn main() {
             // let content = object_buffer.read().unwrap();
             // println!("x1: {}", content.iter().next().unwrap().position[0]);
             // drop(content);
+            //
+            // engine
+            //     .dispatch(
+            //         descriptor_set_object.clone(),
+            //         compute_pipeline_object.clone(),
+            //         [ATTRACTOR_COUNT as u32, 1, 1],
+            //         push_constants_object,
+            //     )
+            //     .wait(None)
+            //     .unwrap();
 
-            engine
-                .dispatch(
-                    descriptor_set_object.clone(),
-                    compute_pipeline_object.clone(),
-                    [ATTRACTOR_COUNT as u32, 1, 1],
-                    push_constants_object,
-                )
+            engine.dispatch(object_command_buffer.clone())
                 .wait(None)
                 .unwrap();
 
-            engine
-                .dispatch(
-                    descriptor_set_pixel.clone(),
-                    compute_pipeline_pixel.clone(),
-                    [128, 128, 1],
-                    push_constants_pixel,
-                )
+            engine.dispatch(pixel_command_buffer.clone())
                 .wait(None)
                 .unwrap();
+
             println!("Time ms: {}", (time::Instant::now() - last_time).as_millis());
 
             last_time = time::Instant::now();
