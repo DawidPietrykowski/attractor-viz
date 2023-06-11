@@ -33,7 +33,7 @@ layout(std140, binding=2) uniform shader_data{
     float dt;             // 4      72
     vec2 mouse_movement;         // 4 * 2  80
 };
-layout (std140, binding = 1) coherent buffer object_data{
+layout (std140, binding = 1) buffer object_data{
     SceneObject objects[];
 } obj;
 

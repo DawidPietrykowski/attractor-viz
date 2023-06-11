@@ -1,10 +1,5 @@
-use std::cell::RefCell;
-use std::io::Cursor;
-use std::ops::Not;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc};
 use std::time;
-use closure::closure;
 use rand::Rng;
 
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -15,42 +10,35 @@ use vulkano::command_buffer::{AutoCommandBufferBuilder, CommandBufferExecFuture,
 use vulkano::descriptor_set::allocator::{
     StandardDescriptorSetAlloc, StandardDescriptorSetAllocator,
 };
-use vulkano::descriptor_set::{DescriptorSet, DescriptorSetsCollection, PersistentDescriptorSet, WriteDescriptorSet};
+use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
 use vulkano::device::physical::PhysicalDeviceType;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
-use vulkano::image::{ImageDimensions, ImageUsage, ImmutableImage, MipmapsCount, StorageImage};
+use vulkano::image::{ImageDimensions, ImageUsage, StorageImage};
 use vulkano::image::SwapchainImage;
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::input_assembly::{InputAssemblyState, PrimitiveTopology};
 use vulkano::pipeline::graphics::vertex_input::{
-    VertexBufferDescription, VertexDefinition,
-    VertexInputState,
+    VertexDefinition
 };
 use vulkano::pipeline::graphics::viewport::{Viewport, ViewportState};
-use vulkano::pipeline::{GraphicsPipeline, PipelineLayout};
+use vulkano::pipeline::{GraphicsPipeline};
 use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint};
 use vulkano::render_pass::RenderPass;
 use vulkano::render_pass::Subpass;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo};
 use vulkano::shader::ShaderModule;
 use vulkano::swapchain::{acquire_next_image, AcquireError, Surface, Swapchain, SwapchainCreateInfo, SwapchainCreationError, SwapchainPresentInfo};
-use vulkano::{render_pass, sync};
+use vulkano::{sync};
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::{FlushError, GpuFuture};
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::window::Window;
 use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
-use vulkano::pipeline::graphics::color_blend::ColorBlendState;
-use vulkano::pipeline::graphics::multisample::MultisampleState;
-use vulkano::pipeline::graphics::rasterization::RasterizationState;
 use vulkano::pipeline::graphics::vertex_input::Vertex;
-use vulkano::pipeline::layout::{PipelineLayoutCreateInfo, PushConstantRange};
 use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use winit::dpi::PhysicalSize;
-use winit::event;
-use winit::event::{DeviceEvent, Event, WindowEvent};
-use winit::platform::run_return::EventLoopExtRunReturn;
+use winit::event::{Event, WindowEvent};
 
 #[derive(BufferContents, Vertex)]
 #[repr(C)]
@@ -174,9 +162,6 @@ impl Engine {
                 PhysicalDeviceType::VirtualGpu => 2,
                 PhysicalDeviceType::Cpu => 3,
 
-                // Note that there exists `PhysicalDeviceType::Other`, however,
-                // `PhysicalDeviceType` is a non-exhaustive enum. Thus, one should
-                // match wildcard `_` to catch all unknown device types.
                 _ => 4,
             })
             .expect("no device available");
@@ -282,10 +267,6 @@ impl Engine {
         )
         .unwrap();
 
-
-
-
-
         let render_pass = vulkano::single_pass_renderpass!(
             device.clone(),
             attachments: {
@@ -383,10 +364,7 @@ impl Engine {
         let vs = vs::load(device.clone()).expect("failed to create shader module");
         let fs = fs::load(device.clone()).expect("failed to create shader module");
 
-
-
-
-        let mut uploads = AutoCommandBufferBuilder::primary(
+        let uploads = AutoCommandBufferBuilder::primary(
             &command_buffer_allocator,
             queue.queue_family_index(),
             CommandBufferUsage::MultipleSubmit,
@@ -417,34 +395,6 @@ impl Engine {
             .unwrap();
         let image_view = ImageView::new_default(image.clone()).unwrap();
 
-
-
-
-
-
-
-
-
-
-        let pipeline = {
-            let vs = vs.entry_point("main")
-                .unwrap();
-            let fs = fs.entry_point("main")
-                .unwrap();
-            let vertex_input_state = MyVertex::per_vertex()
-                .definition(&vs.input_interface())
-                .unwrap();
-            GraphicsPipeline::start()
-                .vertex_input_state(vertex_input_state)
-                .input_assembly_state(InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip))
-                .viewport_state(ViewportState::viewport_dynamic_scissor_irrelevant())
-                .rasterization_state(RasterizationState::default())
-                .multisample_state(MultisampleState::default())
-                .color_blend_state(ColorBlendState::new(Subpass::from(render_pass.clone(), 0).unwrap().num_color_attachments()).blend_alpha())
-                .render_pass(Subpass::from(render_pass.clone(), 0).unwrap())
-        };
-
-
         let graphics_pipeline = Engine::get_graphics_pipeline(
             vs.clone(),
             fs.clone(),
@@ -454,14 +404,6 @@ impl Engine {
         );
 
         let framebuffers = Engine::get_framebuffers(swapchainimages.as_slice(), &render_pass);
-
-
-
-
-
-
-
-
 
         let layout = graphics_pipeline.layout();
 
@@ -621,17 +563,9 @@ impl Engine {
 
     pub fn dispatch(
         &self,
-        // descriptor_set: Arc<PersistentDescriptorSet>,
-        // compute_pipeline: Arc<ComputePipeline>,
-        // worker_counts: [u32; 3],
-        // push_constants: Pc,
         command_buffer: Arc<PrimaryAutoCommandBuffer>
     ) -> FenceSignalFuture<CommandBufferExecFuture<NowFuture>>
     {
-        println!("dispatch start");
-
-        // let command_buffer = self.create_command_buffer(descriptor_set, compute_pipeline, worker_counts, push_constants);
-
         let res = sync::now(self.device.clone())
             .then_execute(self.queue.clone(), command_buffer)
             .unwrap()
@@ -859,13 +793,7 @@ impl Engine {
                         self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
                     }
                 }
-                // println!("handle_refresh end");
             },
-            // Event::MainEventsCleared => println!("Event::MainEventsCleared {:?}", event),
-            // Event::LoopDestroyed => println!("Event::LoopDestroyed {:?}", event),
-            // Event::Resumed => println!("Event::Resumed {:?}", event),
-            // Event::Suspended => println!("Event::Suspended {:?}", event),
-            // Event::UserEvent(..) => println!("Event::UserEvent {:?}", event),
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -887,13 +815,7 @@ impl Engine {
                     .unwrap()
                     .inner_size();
             },
-            // Event::WindowEvent {..} => println!("Event::WindowEvent {:?}", event),
-            // Event::DeviceEvent {..} => println!("Event::DeviceEvent {:?}", event),
-            // Event::NewEvents {..} => println!("Event::NewEvents {:?}", event),
-            // Event::RedrawRequested {..} => println!("Event::RedrawRequested {:?}", event),
-            _ => {
-                // println!("{:?}", event);
-            }
+            _ => {}
         }
 
 
@@ -947,8 +869,8 @@ fn main() {
     let mut rng = rand::thread_rng();
     let mul: f32 = 25.0;
 
-    // const ATTRACTOR_COUNT: usize = 1_000_000;
-    const ATTRACTOR_COUNT: usize = 200;
+    const ATTRACTOR_COUNT: usize = 1_000_000;
+    // const ATTRACTOR_COUNT: usize = 200;
     let mut attractor_objects: Vec<AttractorObject> = Vec::with_capacity(ATTRACTOR_COUNT);
     for _ in 0..ATTRACTOR_COUNT {
         attractor_objects.push(AttractorObject{position: [(rng.gen::<f32>() - 0.5) * mul,
@@ -1007,7 +929,7 @@ fn main() {
         .wait(None)
         .unwrap();
 
-
+    push_constants_pixel._pass += 1;
     let pixel_command_buffer = Arc::new(engine.create_command_buffer(
         descriptor_set_pixel.clone(),
         compute_pipeline_pixel.clone(),
@@ -1030,16 +952,6 @@ fn main() {
             // let content = object_buffer.read().unwrap();
             // println!("x1: {}", content.iter().next().unwrap().position[0]);
             // drop(content);
-            //
-            // engine
-            //     .dispatch(
-            //         descriptor_set_object.clone(),
-            //         compute_pipeline_object.clone(),
-            //         [ATTRACTOR_COUNT as u32, 1, 1],
-            //         push_constants_object,
-            //     )
-            //     .wait(None)
-            //     .unwrap();
 
             engine.dispatch(object_command_buffer.clone())
                 .wait(None)
