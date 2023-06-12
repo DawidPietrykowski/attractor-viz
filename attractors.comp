@@ -1,4 +1,4 @@
-#version 430 core
+#version 460
 #define PI 3.1415926538f
 
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
@@ -11,7 +11,7 @@ struct SceneObject{
 
 layout (std140, binding = 1) buffer object_data{
     SceneObject objects[];
-} obj;
+};
 
 layout(push_constant) uniform PushConstants {
     float dt;
@@ -50,9 +50,9 @@ void main(){
         obj.objects[id].position.y -= push_constants.mouse_movement.y;
     }
 
-    float x = obj.objects[id].position.x;
-    float y = obj.objects[id].position.y;
-    float z = obj.objects[id].position.z;
+    float x = objects[id].position.x;
+    float y = objects[id].position.y;
+    float z = objects[id].position.z;
 
      for(int i = 0; i < push_constants.iterations; i++){
 
