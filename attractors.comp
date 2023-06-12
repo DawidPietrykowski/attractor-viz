@@ -9,7 +9,7 @@ struct SceneObject{
     vec4 position;
 };
 
-layout (std140, binding = 1) buffer object_data{
+layout (std430, binding = 1) buffer object_data_buffer{
     SceneObject objects[];
 };
 
@@ -46,8 +46,8 @@ void main(){
 
     if(push_constants.mouse_movement.x != 0 || push_constants.mouse_movement.y != 0)
     {
-        obj.objects[id].position.x += push_constants.mouse_movement.x;
-        obj.objects[id].position.y -= push_constants.mouse_movement.y;
+        objects[id].position.x += push_constants.mouse_movement.x;
+        objects[id].position.y -= push_constants.mouse_movement.y;
     }
 
     float x = objects[id].position.x;
@@ -74,29 +74,29 @@ void main(){
              float y_dot = r*x - y - x*z;
              float z_dot = x*y - b*z;
 
-             obj.objects[id].position.x += x_dot * .001f * push_constants.dt;
-             obj.objects[id].position.y += y_dot * .001f * push_constants.dt;
-             obj.objects[id].position.z += z_dot * .001f * push_constants.dt;
+             objects[id].position.x += x_dot * .001f * push_constants.dt;
+             objects[id].position.y += y_dot * .001f * push_constants.dt;
+             objects[id].position.z += z_dot * .001f * push_constants.dt;
          }else if(push_constants.attractor_function == 1){
              float a = push_constants.abcd.x;
              float b = push_constants.abcd.y;
              float c = push_constants.abcd.z;
              float d = push_constants.abcd.w;
 
-             obj.objects[id].position.x = sin(a*y)+c*cos(a*x);
-             obj.objects[id].position.y = sin(b*x)+d*cos(b*y);
+             objects[id].position.x = sin(a*y)+c*cos(a*x);
+             objects[id].position.y = sin(b*x)+d*cos(b*y);
          }else if(push_constants.attractor_function == 2){
              float a = push_constants.abcd.x;
              float b = push_constants.abcd.y;
              float c = push_constants.abcd.z;
              float d = push_constants.abcd.w;
 
-             obj.objects[id].position.x = sin(y*b)+c*sin(x*b);
-             obj.objects[id].position.y = sin(x*a)+d*sin(y*a);
+             objects[id].position.x = sin(y*b)+c*sin(x*b);
+             objects[id].position.y = sin(x*a)+d*sin(y*a);
          }
 
-         x = obj.objects[id].position.x;
-         y = obj.objects[id].position.y;
-         z = obj.objects[id].position.z;
+         x = objects[id].position.x;
+         y = objects[id].position.y;
+         z = objects[id].position.z;
      }
 }
