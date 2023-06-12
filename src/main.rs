@@ -905,7 +905,7 @@ fn main() {
     let descriptor_set_object = engine.create_descriptor_set(
         compute_pipeline_object.clone(),
         [
-            WriteDescriptorSet::buffer(1, object_buffer.clone()),
+            WriteDescriptorSet::buffer(1, object_buffer),
             WriteDescriptorSet::buffer(2, shader_data_buffer.clone()),
             WriteDescriptorSet::image_view(4, engine.image_view.clone()),
         ],
