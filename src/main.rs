@@ -1,3 +1,4 @@
+use std::process::ExitCode;
 use std::sync::{Arc};
 use std::time;
 use rand::Rng;
@@ -38,7 +39,7 @@ use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
 use vulkano::pipeline::graphics::vertex_input::Vertex;
 use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use winit::dpi::PhysicalSize;
-use winit::event::{Event, WindowEvent};
+use winit::event::{DeviceEvent, Event, VirtualKeyCode, WindowEvent};
 
 #[derive(BufferContents, Vertex)]
 #[repr(C)]
@@ -552,11 +553,11 @@ impl Engine {
         .unwrap()
     }
 
-    fn create_command_buffer_builder(&self) -> AutoCommandBufferBuilder<PrimaryAutoCommandBuffer> {
+    fn create_command_buffer_builder(&self, usage: CommandBufferUsage) -> AutoCommandBufferBuilder<PrimaryAutoCommandBuffer> {
         AutoCommandBufferBuilder::primary(
             &self.command_buffer_allocator,
             self.queue.queue_family_index(),
-            CommandBufferUsage::MultipleSubmit,
+            usage,
         )
         .unwrap()
     }
@@ -574,8 +575,12 @@ impl Engine {
         return res;
     }
 
-    pub fn create_command_buffer<Pc>(&self, descriptor_set: Arc<PersistentDescriptorSet>, compute_pipeline: Arc<ComputePipeline>, worker_counts: [u32; 3], push_constants: Pc) -> PrimaryAutoCommandBuffer where Pc: BufferContents {
-        let mut command_buffer = self.create_command_buffer_builder();
+    pub fn create_command_buffer<Pc>(&self, descriptor_set: Arc<PersistentDescriptorSet>,
+                                     compute_pipeline: Arc<ComputePipeline>,
+                                     worker_counts: [u32; 3],
+                                     push_constants: Pc,
+                                     usage: CommandBufferUsage) -> PrimaryAutoCommandBuffer where Pc: BufferContents {
+        let mut command_buffer = self.create_command_buffer_builder(usage);
         command_buffer
             .bind_pipeline_compute(compute_pipeline.clone())
             .bind_descriptor_sets(
@@ -844,33 +849,101 @@ fn main() {
     let compute_pipeline_pixel = engine
         .create_pipeline(cs_p::load(engine.device.clone()).expect("failed to create shader module"));
 
+    #[repr(i32)]
+    enum AttractorFunction{
+        LORENTZ = 0,
+        CLIFFORD = 1,
+        DREAM = 2
+    }
 
-    let push_constants_object = cs_o::PushConstants {
-        a: 1.5 as f32,
+    struct Config {
+        dt: f32,
+        mix_pixel: f32,
+        mix_object: f32,
+        count: u32,
+        iterations: i32,
+        function: AttractorFunction,
+        abcd: [f32; 4],
+        background_color: [f32; 4],
+        particle_color: [f32; 4],
+    }
+
+    const BLUEISH: [f32; 4] = [209.0 / 255.0, 227.0 / 255.0, 255.0 / 255.0, 1.0];
+    const WHITE: [f32; 4] = [1.0; 4];
+    const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+    const REDISH: [f32; 4] = [200.0 / 255.0, 9.0 / 255.0, 9.0 / 255.0, 1.0];
+
+    const SMALL_CONFIG: Config = Config{
+        dt: 0.1,
+        mix_pixel: 0.05,
+        mix_object: 0.99,
+        count: 5000,
+        iterations: 100,
+        function: AttractorFunction::LORENTZ,
+        abcd: [10.0, 28.0, 2.667, 0.0],
+        background_color: BLUEISH,
+        particle_color: BLACK
+    };
+
+    const LARGE_CONFIG: Config = Config{
+        dt: 1.5,
+        mix_pixel: 0.15,
+        mix_object: 0.99,
+        count: 0_500_000,
+        iterations: 15,
+        function: AttractorFunction::LORENTZ,
+        abcd: [10.0, 28.0, 2.667, 0.0],
+        background_color: BLUEISH,
+        particle_color: BLACK
+    };
+
+    const CLIFFORD_CONFIG: Config = Config{
+        dt: 0.3,
+        mix_pixel: 0.02,
+        mix_object: 0.999,
+        count: 100_000,
+        iterations: 30,
+        function: AttractorFunction::CLIFFORD,
+        abcd: [-1.7, 1.8, -1.9, -0.4],
+        background_color: BLUEISH,
+        particle_color: REDISH
+    };
+
+    const DREAM_CONFIG: Config = Config{
+        dt: 0.3,
+        mix_pixel: 0.15,
+        mix_object: 0.99,
+        count: 100_000,
+        iterations: 30,
+        function: AttractorFunction::DREAM,
+        abcd: [-2.8276, 1.2813, 1.9655, 0.597],
+        background_color: BLACK,
+        particle_color: WHITE
+    };
+
+    const CURRENT_CONFIG: Config = LARGE_CONFIG;
+
+    let mut push_constants_object = cs_o::PushConstants {
+        dt: CURRENT_CONFIG.dt,
+        mix: CURRENT_CONFIG.mix_object,
+        mouse_movement: [0.0, 0.0],
+        screen_size: [1024, 1024],
+        iterations: CURRENT_CONFIG.iterations,
+        attractor_function: CURRENT_CONFIG.function as i32,
+        abcd: CURRENT_CONFIG.abcd,
+        background_color: CURRENT_CONFIG.background_color,
+        particle_color: CURRENT_CONFIG.particle_color
     };
     let mut push_constants_pixel = cs_p::PushConstants {
+        background_color: CURRENT_CONFIG.background_color,
         _pass: 0 as i32,
-    };
-
-    let my_struct = ShaderObject {
-        camera_position: [0.0, 0.0, 0.0, 0.0],
-        camera_rotation: [0.0, 0.0, 0.0, 0.0],
-        _PixelOffset: [0.0, 0.0],
-        screenSize: [1024, 1024],
-        iterations: 5,
-        _Seed: 0.0,
-        objectcount: 0,
-        _sample: 0,
-        _samples: 0,
-        dt: 0.0,
-        mouse_movement: [0.0, 0.0],
+        mix: CURRENT_CONFIG.mix_pixel,
     };
 
     let mut rng = rand::thread_rng();
-    let mul: f32 = 25.0;
+    let mul: f32 = 1.0;
 
-    const ATTRACTOR_COUNT: usize = 1_000_000;
-    // const ATTRACTOR_COUNT: usize = 200;
+    const ATTRACTOR_COUNT: usize = CURRENT_CONFIG.count as usize;
     let mut attractor_objects: Vec<AttractorObject> = Vec::with_capacity(ATTRACTOR_COUNT);
     for _ in 0..ATTRACTOR_COUNT {
         attractor_objects.push(AttractorObject{position: [(rng.gen::<f32>() - 0.5) * mul,
@@ -883,30 +956,10 @@ fn main() {
         MemoryUsage::Upload,
     );
 
-    // let struct_buffer = engine.create_buffer_from_iter(
-    //     [my_struct.clone()],
-    //     BufferUsage::STORAGE_BUFFER,
-    //     MemoryUsage::Upload,
-    // );
-
-    let shader_data_buffer = engine.create_buffer_from_data(
-        my_struct.clone(),
-        BufferUsage::UNIFORM_BUFFER,
-        MemoryUsage::Upload,
-    );
-    // let data_iter = 0..65536u32;
-    // let data_buffer =
-    //     engine.create_buffer_from_iter(data_iter, BufferUsage::STORAGE_BUFFER, MemoryUsage::Upload);
-
-    // let image_data_buffer = engine.create_buffer_from_iter((0..1024 * 1024 * 4).map(|_| 0u8),
-    //                                                        BufferUsage::TRANSFER_DST,
-    //                                                        MemoryUsage::Download);
-
     let descriptor_set_object = engine.create_descriptor_set(
         compute_pipeline_object.clone(),
         [
             WriteDescriptorSet::buffer(1, object_buffer.clone()),
-            WriteDescriptorSet::buffer(2, shader_data_buffer.clone()),
             WriteDescriptorSet::image_view(4, engine.image_view.clone()),
         ],
     );
@@ -922,6 +975,7 @@ fn main() {
         compute_pipeline_pixel.clone(),
         [128, 128, 1],
         push_constants_pixel,
+        CommandBufferUsage::OneTimeSubmit
     ));
 
     engine
@@ -935,37 +989,63 @@ fn main() {
         compute_pipeline_pixel.clone(),
         [128, 128, 1],
         push_constants_pixel,
-    ));
-
-
-    let object_command_buffer = Arc::new(engine.create_command_buffer(
-        descriptor_set_object.clone(),
-        compute_pipeline_object.clone(),
-        [ATTRACTOR_COUNT as u32, 1, 1],
-        push_constants_object,
+        CommandBufferUsage::MultipleSubmit
     ));
 
     let mut last_time = time::Instant::now();
 
     engine.event_loop.take().unwrap().run(move |event, _, cf| {
-        if event == Event::RedrawEventsCleared{
-            // let content = object_buffer.read().unwrap();
-            // println!("x1: {}", content.iter().next().unwrap().position[0]);
-            // drop(content);
+        match event {
+            Event::RedrawEventsCleared => {
+                let object_command_buffer = Arc::new(engine.create_command_buffer(
+                    descriptor_set_object.clone(),
+                    compute_pipeline_object.clone(),
+                    [ATTRACTOR_COUNT as u32, 1, 1],
+                    push_constants_object,
+                    CommandBufferUsage::OneTimeSubmit
+                ));
 
-            engine.dispatch(object_command_buffer.clone())
-                .wait(None)
-                .unwrap();
+                engine.dispatch(object_command_buffer.clone())
+                    .wait(None)
+                    .unwrap();
 
-            engine.dispatch(pixel_command_buffer.clone())
-                .wait(None)
-                .unwrap();
+                engine.dispatch(pixel_command_buffer.clone())
+                    .wait(None)
+                    .unwrap();
 
-            println!("Time ms: {}", (time::Instant::now() - last_time).as_millis());
+                println!("Time ms: {}", (time::Instant::now() - last_time).as_millis());
 
-            last_time = time::Instant::now();
+                last_time = time::Instant::now();
 
-            push_constants_pixel._pass += 1;
+                push_constants_pixel._pass += 1;
+                push_constants_object.mouse_movement[0] = 0.0;
+                push_constants_object.mouse_movement[1] = 0.0;
+            },
+            Event::DeviceEvent{ ref event, .. } =>  {
+                match event {
+                    DeviceEvent::MouseMotion {delta} => {
+                        let(x, y) = *delta;
+                        push_constants_object.mouse_movement[0] = x as f32;
+                        push_constants_object.mouse_movement[1] = y as f32;
+                    },
+                    _ => {},
+                }
+            },
+            Event::WindowEvent{ ref event, .. } =>  {
+                match event {
+                    WindowEvent::KeyboardInput {input, ..} => {
+                        if input.virtual_keycode.is_none(){
+                            return;
+                        }
+                        if input.virtual_keycode.unwrap() == VirtualKeyCode::Escape{
+                            *cf = ControlFlow::Exit;
+                        }
+                        println!("{:?}", input);
+                    }
+                    _ => {},
+                }
+            },
+            _ => { }
         }
         engine.handle_refresh(event, cf);
     });

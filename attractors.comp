@@ -1,69 +1,36 @@
 #version 430 core
 #define PI 3.1415926538f
 
-//layout(local_size_x = 8, local_size_y = 8) in;
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
-#define LORENZ
-// #define CLIFFORD
-// #define DREAM
-
 layout(rgba32f, binding = 4) uniform image2D img_output;
-//uniform sampler2D u_skybox;
-//uniform sampler2D u_tex1;
-//uniform sampler2D u_tex2;
-//uniform sampler2D u_tex3;
-//uniform sampler2D u_tex4;
-//uniform sampler2D u_tex5;
 
 struct SceneObject{
     vec4 position;
 };
 
-layout(std140, binding=2) uniform shader_data{
-    vec4 camera_position; // 4 * 4  16
-    vec4 camera_rotation; // 4 * 4  32
-    vec2 _PixelOffset;    // 4 * 2  40
-    ivec2 screenSize;     // 4 * 2  48
-    int iterations;       // 4      52
-    float _Seed;          // 4      56
-    int objectcount;      // 4      60
-    int _sample;          // 4      64
-    int _samples;         // 4      68
-    float dt;             // 4      72
-    vec2 mouse_movement;         // 4 * 2  80
-};
 layout (std140, binding = 1) buffer object_data{
     SceneObject objects[];
 } obj;
 
 layout(push_constant) uniform PushConstants {
-    float a;
+    float dt;
+    float mix;
+    vec2 mouse_movement;
+    ivec2 screen_size;
+    int iterations;
+    int attractor_function;
+    vec4 abcd;
+    vec4 background_color;
+    vec4 particle_color;
 } push_constants;
 
-float distlimit = 500;
-float seed = _Seed;
-int samples = _samples;
-vec2 _Pixel;
-
-float rand(){
-    float result = fract(sin(seed / 100.0f * dot(_Pixel, vec2(12.9898f, 78.233f))) * 43758.5453f);
-    seed += 1.0f;
-    return result;
-}
-
 ivec2 GetPixelCoords(float x, float y){
-#ifdef LORENZ
-    float div = 30.0f;
-#endif
-#ifdef CLIFFORD
     float div = 3.0f;
-#endif
-#ifdef DREAM
-    float div = 3.0f;
-#endif
-    x = x / div;
-    y = y / div;
+    int lorenz = int(push_constants.attractor_function == 0);
+    float mul = 0.3333f * (0.1f * lorenz + 1.0f * (1.0f - lorenz));
+    x = x * mul;
+    y = y * mul;
 
     x += 1;
     y += 1;
@@ -71,79 +38,65 @@ ivec2 GetPixelCoords(float x, float y){
     x /= 2.0f;
     y /= 2.0f;
     
-    return ivec2(int(x * screenSize.x + 0.5f), int(y * screenSize.y + 0.5f));
+    return ivec2(int(x * push_constants.screen_size.x), int((1.0f -y) * push_constants.screen_size.y));
 }
-
-
 
 void main(){
     int id = int(gl_GlobalInvocationID.x);
 
-//    if(mouse_movement.x != 0 || mouse_movement.y != 0)
-//    {
-//        obj.objects[id].position.x -= mouse_movement.x * 3;
-//        obj.objects[id].position.y += mouse_movement.y * 3;
-//        return;
-//    }
+    if(push_constants.mouse_movement.x != 0 || push_constants.mouse_movement.y != 0)
+    {
+        obj.objects[id].position.x += push_constants.mouse_movement.x;
+        obj.objects[id].position.y -= push_constants.mouse_movement.y;
+    }
 
     float x = obj.objects[id].position.x;
     float y = obj.objects[id].position.y;
     float z = obj.objects[id].position.z;
 
-    ivec2 coords = GetPixelCoords(x, y);
+     for(int i = 0; i < push_constants.iterations; i++){
 
-    vec4 pixel = imageLoad(img_output, coords);
+         ivec2 coords = GetPixelCoords(x, y);
 
-    //vec4 color = (vec4(249.0f, 29.0f, 0.0f, 255.0f) / 255.0f);
-    //vec4 color = (vec4(249.0f, 29.0f, 0.0f, 255.0f) / 255.0f);
-    vec4 color = vec4(0);
+         vec4 pixel = imageLoad(img_output, coords);
+         vec4 color = mix(push_constants.particle_color, pixel, push_constants.mix);
 
-    //color = mix(color, pixel, .99999f);
-    color = mix(color, pixel, .99f);
-//     color = mix(color, pixel, .2f);
+         if ((coords.x >= 0 && coords.x < push_constants.screen_size.x)
+         && (coords.y >= 0 && coords.y < push_constants.screen_size.y))
+            imageStore(img_output, coords, color);
 
-    //imageStore(img_output, coords, pixel + color * .05f);
-    //imageStore(img_output, coords, pixel + color * .0001f);
-    imageStore(img_output, coords, color);
+         if(push_constants.attractor_function == 0){
+             float s = push_constants.abcd.x;
+             float r = push_constants.abcd.y;
+             float b = push_constants.abcd.z;
 
-//     for(int i = 0; i < iterations; i++){
+             float x_dot = s*(y - x);
+             float y_dot = r*x - y - x*z;
+             float z_dot = x*y - b*z;
 
-    #ifdef LORENZ
-        float s=10.0f;
-        float r=28.0f;
-        float b=2.667f;
+             obj.objects[id].position.x += x_dot * .001f * push_constants.dt;
+             obj.objects[id].position.y += y_dot * .001f * push_constants.dt;
+             obj.objects[id].position.z += z_dot * .001f * push_constants.dt;
+         }else if(push_constants.attractor_function == 1){
+             float a = push_constants.abcd.x;
+             float b = push_constants.abcd.y;
+             float c = push_constants.abcd.z;
+             float d = push_constants.abcd.w;
 
-        float x_dot = s*(y - x);
-        float y_dot = r*x - y - x*z;
-        float z_dot = x*y - b*z;
+             obj.objects[id].position.x = sin(a*y)+c*cos(a*x);
+             obj.objects[id].position.y = sin(b*x)+d*cos(b*y);
+         }else if(push_constants.attractor_function == 2){
+             float a = push_constants.abcd.x;
+             float b = push_constants.abcd.y;
+             float c = push_constants.abcd.z;
+             float d = push_constants.abcd.w;
 
-        obj.objects[id].position.x += x_dot * .001f * push_constants.a;
-        obj.objects[id].position.y += y_dot * .001f * push_constants.a;
-        obj.objects[id].position.z += z_dot * .001f * push_constants.a;
-    #endif
+             obj.objects[id].position.x = sin(y*b)+c*sin(x*b);
+             obj.objects[id].position.y = sin(x*a)+d*sin(y*a);
+         }
 
-    #ifdef CLIFFORD
-        float a =-1.7f;
-        float b = 1.8f;
-        float c =-1.9f;
-        float d =-0.4f;
-
-        obj.objects[id].position.x = sin(a*y)+c*cos(a*x);
-        obj.objects[id].position.y = sin(b*x)+d*cos(b*y);
-    #endif
-
-    #ifdef DREAM
-        float a =-2.8276f;
-        float b = 1.2813f;
-        float c =1.9655f;
-        float d =0.597f;
-
-        obj.objects[id].position.x = sin(y*b)+c*sin(x*b);
-        obj.objects[id].position.y = sin(x*a)+d*sin(y*a);
-    #endif
-
-//         x = objects[id].position.x;
-//         y = objects[id].position.y;
-//         z = objects[id].position.z;
-//     }
+         x = obj.objects[id].position.x;
+         y = obj.objects[id].position.y;
+         z = obj.objects[id].position.z;
+     }
 }
