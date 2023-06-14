@@ -1,6 +1,8 @@
 use std::process::ExitCode;
 use std::sync::{Arc};
 use std::time;
+use egui_winit_vulkano::{egui, Gui, GuiConfig};
+use egui_winit_vulkano::egui::{ScrollArea, TextBuffer, TextEdit, TextStyle};
 use rand::Rng;
 
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -38,6 +40,9 @@ use winit::window::Window;
 use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
 use vulkano::pipeline::graphics::vertex_input::Vertex;
 use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
+use vulkano_util::context::{VulkanoConfig, VulkanoContext};
+use vulkano_util::renderer::VulkanoWindowRenderer;
+use vulkano_util::window::{VulkanoWindows, WindowDescriptor};
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, Event, VirtualKeyCode, WindowEvent};
 
@@ -101,7 +106,9 @@ struct Engine {
     image: Arc<StorageImage>,
     image_view: Arc<ImageView<StorageImage>>,
     recreate_swapchain: bool,
-    dimensions: PhysicalSize<u32>
+    dimensions: PhysicalSize<u32>,
+    egui: Gui,
+    windows: VulkanoWindows
 }
 
 impl Engine {
@@ -424,6 +431,20 @@ impl Engine {
                 .boxed(),
         );
 
+        // Has its own renderpass. Modify GuiConfig to determine image clear behavior etc.
+// Or with subpass. This means that you must create the renderpass yourself. Egui subpass will then draw on your
+// image.
+//         let mut gui = Gui::new_with_subpass(&event_loop, surface(), queue(), subpass, GuiConfig::default());
+
+        let context = VulkanoContext::new(VulkanoConfig::default());
+        // Vulkano windows (create one)
+        let mut windows = VulkanoWindows::default();
+        windows.create_window(&event_loop, &context, &WindowDescriptor::default(), |ci| {
+            ci.image_format = Some(vulkano::format::Format::B8G8R8A8_SRGB);
+            ci.min_image_count = ci.min_image_count.max(2);
+        });
+        let renderer = windows.get_primary_renderer_mut().unwrap();
+        let egui = Gui::new(&event_loop, renderer.surface(), renderer.graphics_queue(), GuiConfig::default());
 
         Engine {
             device,
@@ -445,7 +466,10 @@ impl Engine {
             image,
             image_view,
             recreate_swapchain: false,
-            dimensions
+            dimensions,
+            egui,
+            windows
+            // renderer: *renderer
         }
     }
 
@@ -683,13 +707,50 @@ impl Engine {
             .collect()
     }
 
+    fn sized_text(ui: &mut egui::Ui, text: impl Into<String>, size: f32) {
+        ui.label(egui::RichText::new(text).size(size));
+    }
+
     pub fn handle_refresh(&mut self,
                           event: Event<()>,
                          cf: &mut ControlFlow
     ) {
-
         match event {
             Event::RedrawEventsCleared => {
+                self.egui.immediate_ui(|gui| {
+                    let ctx = gui.context();
+                    egui::CentralPanel::default().show(&ctx, |ui| {
+
+                        ui.vertical_centered(|ui| {
+                            ui.add(egui::widgets::Label::new("Hi there!"));
+                            Engine::sized_text(ui, "Rich Text", 32.0);
+                        });
+                        ui.separator();
+                        let mut code: &str = "aaaaaaaaaaaa";
+                        ui.columns(2, |columns| {
+                            ScrollArea::vertical().id_source("source").show(
+                                &mut columns[0],
+                                |ui| {
+                                    ui.add(
+                                        TextEdit::multiline(&mut code).font(TextStyle::Monospace),
+                                    );
+                                },
+                            );
+                            // ScrollArea::vertical().id_source("rendered").show(
+                            //     &mut columns[1],
+                            //     |ui| {
+                            //         egui_demo_lib::easy_mark::easy_mark(ui, &code);
+                            //     },
+                            // );
+                        });
+                    });
+                });
+
+// Or
+
+                self.egui.begin_frame();
+
+
                 // println!("handle_refresh start {:?}", event);
                 if self.dimensions.width == 0 || self.dimensions.height == 0 {
                     println!("dimensions.width == 0 || dimensions.height == 0");
@@ -785,7 +846,6 @@ impl Engine {
 
                 match future {
                     Ok(future) => {
-                        // println!("Future OK");
                         self.previous_frame_end = Some(future.boxed());
                     }
                     Err(FlushError::OutOfDate) => {
@@ -798,6 +858,16 @@ impl Engine {
                         self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
                     }
                 }
+
+                let renderer = self.windows.get_primary_renderer_mut().unwrap();
+                // Render UI
+                // Acquire swapchain future
+                let before_future = renderer.acquire().unwrap();
+                // Render gui
+                let after_future =
+                    self.egui.draw_on_image(before_future, renderer.swapchain_image_view());
+                // Present swapchain
+                renderer.present(after_future, true);
             },
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
@@ -822,7 +892,12 @@ impl Engine {
             },
             _ => {}
         }
-
+        match event {
+            Event::WindowEvent {event, ..} => {
+                self.egui.update(&event);
+            },
+            _ => {}
+        }
 
     }
 }

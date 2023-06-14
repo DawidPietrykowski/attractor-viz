@@ -13,6 +13,8 @@ winit = "0.28.3"
 png = "0.17"
 closure = "0.3.0"
 rand = "0.8.5"
+egui_winit_vulkano = "0.24.0"
+vulkano-util = "0.33.0"
 
 [profile.dev]
 opt-level = 1
