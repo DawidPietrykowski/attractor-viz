@@ -1,15 +1,21 @@
-use std::sync::{Arc};
-use std::time;
-use egui_winit_vulkano::{egui, Gui, GuiConfig};
+mod vulkan_engine;
+
 use egui_winit_vulkano::egui::{ScrollArea, Slider, TextEdit, TextStyle};
+use egui_winit_vulkano::{egui, Gui, GuiConfig};
 use rand::prelude::ThreadRng;
 use rand::Rng;
+use std::sync::Arc;
+use std::time;
 
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::allocator::{
     StandardCommandBufferAllocator, StandardCommandBufferAllocatorCreateInfo,
 };
-use vulkano::command_buffer::{AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract};
+use vulkano::command_buffer::{
+    AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage,
+    PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract,
+};
+use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
 use vulkano::descriptor_set::allocator::{
     StandardDescriptorSetAlloc, StandardDescriptorSetAllocator,
 };
@@ -17,33 +23,33 @@ use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
 use vulkano::device::physical::PhysicalDeviceType;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
-use vulkano::image::{ImageDimensions, ImageUsage, StorageImage};
 use vulkano::image::SwapchainImage;
+use vulkano::image::{ImageDimensions, ImageUsage, StorageImage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::input_assembly::{InputAssemblyState, PrimitiveTopology};
-use vulkano::pipeline::graphics::vertex_input::{
-    VertexDefinition
-};
+use vulkano::pipeline::graphics::vertex_input::Vertex;
+use vulkano::pipeline::graphics::vertex_input::VertexDefinition;
 use vulkano::pipeline::graphics::viewport::{Viewport, ViewportState};
-use vulkano::pipeline::{GraphicsPipeline};
+use vulkano::pipeline::GraphicsPipeline;
 use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint};
 use vulkano::render_pass::RenderPass;
 use vulkano::render_pass::Subpass;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo};
+use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::shader::ShaderModule;
-use vulkano::swapchain::{acquire_next_image, AcquireError, Surface, Swapchain, SwapchainCreateInfo, SwapchainCreationError, SwapchainPresentInfo};
-use vulkano::{sync};
+use vulkano::swapchain::{
+    acquire_next_image, AcquireError, Surface, Swapchain, SwapchainCreateInfo,
+    SwapchainCreationError, SwapchainPresentInfo,
+};
+use vulkano::sync;
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::{FlushError, GpuFuture};
-use winit::event_loop::{ControlFlow, EventLoop};
-use winit::window::{Window, WindowId};
-use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
-use vulkano::pipeline::graphics::vertex_input::Vertex;
-use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano_util::context::{VulkanoConfig, VulkanoContext};
 use vulkano_util::window::{VulkanoWindows, WindowDescriptor};
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, ElementState, Event, MouseButton, VirtualKeyCode, WindowEvent};
+use winit::event_loop::{ControlFlow, EventLoop};
+use winit::window::{Window, WindowId};
 
 #[derive(BufferContents, Vertex)]
 #[repr(C)]
@@ -108,7 +114,7 @@ struct Engine {
     dimensions: PhysicalSize<u32>,
     egui: Gui,
     egui_windows: VulkanoWindows,
-    main_window_id: WindowId
+    main_window_id: WindowId,
 }
 
 #[allow(dead_code)]
@@ -177,7 +183,8 @@ impl Engine {
 
         for (i, dev) in instance
             .enumerate_physical_devices()
-            .expect("could not enumerate devices").enumerate()
+            .expect("could not enumerate devices")
+            .enumerate()
         {
             println!("{} - {}", i, dev.properties().device_name);
         }
@@ -290,7 +297,7 @@ impl Engine {
                 depth_stencil: {},
             },
         )
-            .unwrap();
+        .unwrap();
 
         let viewport = Viewport {
             origin: [0.0, 0.0],
@@ -306,8 +313,8 @@ impl Engine {
 
         mod vs {
             vulkano_shaders::shader! {
-            ty: "vertex",
-            src: "
+                ty: "vertex",
+                src: "
             #version 450
 
             layout(location = 0) in vec2 position;
@@ -318,13 +325,13 @@ impl Engine {
                 tex_coords = (position + vec2(1.0)) / 2;
             }
             "
-        }
+            }
         }
 
         mod fs {
             vulkano_shaders::shader! {
-            ty: "fragment",
-            src: "
+                ty: "fragment",
+                src: "
             #version 450
 
             layout(location = 0) in vec2 tex_coords;
@@ -335,9 +342,8 @@ impl Engine {
             void main() {
                 f_color = texture(tex, tex_coords);
             }"
+            }
         }
-        }
-
 
         let vertices = [
             MyVertex {
@@ -366,8 +372,7 @@ impl Engine {
             },
             vertices,
         )
-            .expect("failed to create buffer");
-
+        .expect("failed to create buffer");
 
         let vs = vs::load(device.clone()).expect("failed to create shader module");
         let fs = fs::load(device.clone()).expect("failed to create shader module");
@@ -377,7 +382,7 @@ impl Engine {
             queue.queue_family_index(),
             CommandBufferUsage::MultipleSubmit,
         )
-            .unwrap();
+        .unwrap();
 
         let image = StorageImage::new(
             &memory_allocator,
@@ -389,7 +394,7 @@ impl Engine {
             vulkano::format::Format::R32G32B32A32_SFLOAT,
             Some(queue.queue_family_index()),
         )
-            .unwrap();
+        .unwrap();
 
         let sampler = Sampler::new(
             device.clone(),
@@ -400,7 +405,7 @@ impl Engine {
                 ..Default::default()
             },
         )
-            .unwrap();
+        .unwrap();
         let image_view = ImageView::new_default(image.clone()).unwrap();
 
         let graphics_pipeline = Engine::get_graphics_pipeline(
@@ -408,7 +413,7 @@ impl Engine {
             fs,
             render_pass.clone(),
             viewport.clone(),
-            device.clone()
+            device.clone(),
         );
 
         let framebuffers = Engine::get_framebuffers(swapchainimages.as_slice(), &render_pass);
@@ -418,9 +423,13 @@ impl Engine {
         let set = PersistentDescriptorSet::new(
             &descriptor_set_allocator,
             layout.set_layouts().get(0).unwrap().clone(),
-            [WriteDescriptorSet::image_view_sampler(0, image_view.clone(), sampler)],
+            [WriteDescriptorSet::image_view_sampler(
+                0,
+                image_view.clone(),
+                sampler,
+            )],
         )
-            .unwrap();
+        .unwrap();
 
         let previous_frame_end = Some(
             uploads
@@ -432,13 +441,13 @@ impl Engine {
         );
 
         // Has its own renderpass. Modify GuiConfig to determine image clear behavior etc.
-// Or with subpass. This means that you must create the renderpass yourself. Egui subpass will then draw on your
-// image.
-//         let mut gui = Gui::new_with_subpass(&event_loop, surface(), queue(), subpass, GuiConfig::default());
+        // Or with subpass. This means that you must create the renderpass yourself. Egui subpass will then draw on your
+        // image.
+        //         let mut gui = Gui::new_with_subpass(&event_loop, surface(), queue(), subpass, GuiConfig::default());
 
         let context = VulkanoContext::new(VulkanoConfig::default());
         let mut windows = VulkanoWindows::default();
-        let descriptor = WindowDescriptor{
+        let descriptor = WindowDescriptor {
             width: 420.0,
             height: 420.0,
             ..WindowDescriptor::default()
@@ -448,7 +457,12 @@ impl Engine {
             ci.min_image_count = ci.min_image_count.max(2);
         });
         let renderer = windows.get_primary_renderer_mut().unwrap();
-        let egui = Gui::new(&event_loop, renderer.surface(), renderer.graphics_queue(), GuiConfig::default());
+        let egui = Gui::new(
+            &event_loop,
+            renderer.surface(),
+            renderer.graphics_queue(),
+            GuiConfig::default(),
+        );
 
         Engine {
             device,
@@ -473,10 +487,9 @@ impl Engine {
             dimensions,
             egui,
             egui_windows: windows,
-            main_window_id
+            main_window_id,
         }
     }
-
 
     pub fn get_framebuffers(
         images: &[Arc<SwapchainImage>],
@@ -493,7 +506,7 @@ impl Engine {
                         ..Default::default()
                     },
                 )
-                    .unwrap()
+                .unwrap()
             })
             .collect::<Vec<_>>()
     }
@@ -581,7 +594,10 @@ impl Engine {
         .unwrap()
     }
 
-    fn create_command_buffer_builder(&self, usage: CommandBufferUsage) -> AutoCommandBufferBuilder<PrimaryAutoCommandBuffer> {
+    fn create_command_buffer_builder(
+        &self,
+        usage: CommandBufferUsage,
+    ) -> AutoCommandBufferBuilder<PrimaryAutoCommandBuffer> {
         AutoCommandBufferBuilder::primary(
             &self.command_buffer_allocator,
             self.queue.queue_family_index(),
@@ -592,9 +608,8 @@ impl Engine {
 
     pub fn dispatch(
         &self,
-        command_buffer: Arc<PrimaryAutoCommandBuffer>
-    ) -> FenceSignalFuture<CommandBufferExecFuture<NowFuture>>
-    {
+        command_buffer: Arc<PrimaryAutoCommandBuffer>,
+    ) -> FenceSignalFuture<CommandBufferExecFuture<NowFuture>> {
         sync::now(self.device.clone())
             .then_execute(self.queue.clone(), command_buffer)
             .unwrap()
@@ -602,11 +617,17 @@ impl Engine {
             .unwrap()
     }
 
-    pub fn create_command_buffer<Pc>(&self, descriptor_set: Arc<PersistentDescriptorSet>,
-                                     compute_pipeline: Arc<ComputePipeline>,
-                                     worker_counts: [u32; 3],
-                                     push_constants: Pc,
-                                     usage: CommandBufferUsage) -> PrimaryAutoCommandBuffer where Pc: BufferContents {
+    pub fn create_command_buffer<Pc>(
+        &self,
+        descriptor_set: Arc<PersistentDescriptorSet>,
+        compute_pipeline: Arc<ComputePipeline>,
+        worker_counts: [u32; 3],
+        push_constants: Pc,
+        usage: CommandBufferUsage,
+    ) -> PrimaryAutoCommandBuffer
+    where
+        Pc: BufferContents,
+    {
         let mut command_buffer = self.create_command_buffer_builder(usage);
         command_buffer
             .bind_pipeline_compute(compute_pipeline.clone())
@@ -647,16 +668,17 @@ impl Engine {
         fs: Arc<ShaderModule>,
         render_pass: Arc<RenderPass>,
         viewport: Viewport,
-        device: Arc<Device>
+        device: Arc<Device>,
     ) -> Arc<GraphicsPipeline> {
         GraphicsPipeline::start()
-            .vertex_input_state(MyVertex::per_vertex()
-                                    .definition(vs.entry_point("main").unwrap().input_interface())
-                                    .unwrap()
+            .vertex_input_state(
+                MyVertex::per_vertex()
+                    .definition(vs.entry_point("main").unwrap().input_interface())
+                    .unwrap(),
             )
             .vertex_shader(vs.entry_point("main").unwrap(), ())
             .input_assembly_state(
-                InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip)
+                InputAssemblyState::new().topology(PrimitiveTopology::TriangleStrip),
             )
             .viewport_state(ViewportState::viewport_fixed_scissor_irrelevant([viewport]))
             .fragment_shader(fs.entry_point("main").unwrap(), ())
@@ -670,9 +692,8 @@ impl Engine {
         pipeline: &Arc<GraphicsPipeline>,
         framebuffers: &[Arc<Framebuffer>],
         vertex_buffer: &Subbuffer<[MyVertex]>,
-        set: Arc<PersistentDescriptorSet>
-    ) -> Vec<Arc<PrimaryAutoCommandBuffer>>
-    {
+        set: Arc<PersistentDescriptorSet>,
+    ) -> Vec<Arc<PrimaryAutoCommandBuffer>> {
         framebuffers
             .iter()
             .map(|framebuffer| {
@@ -714,10 +735,7 @@ impl Engine {
         ui.label(egui::RichText::new(text).size(size));
     }
 
-    pub fn handle_refresh(&mut self,
-                          event: Event<()>,
-                         cf: &mut ControlFlow
-    ) {
+    pub fn handle_refresh(&mut self, event: Event<()>, cf: &mut ControlFlow) {
         let renderer = self.egui_windows.get_primary_renderer_mut().unwrap();
         match event {
             Event::WindowEvent { event, window_id } if window_id == renderer.window().id() => {
@@ -735,7 +753,7 @@ impl Engine {
                     }
                     _ => {
                         self.egui.update(&event);
-                    },
+                    }
                 }
             }
             Event::MainEventsCleared => {
@@ -743,7 +761,6 @@ impl Engine {
             }
             Event::RedrawEventsCleared => {
                 self.egui.begin_frame();
-
 
                 // println!("handle_refresh start {:?}", event);
                 if self.dimensions.width == 0 || self.dimensions.height == 0 {
@@ -754,20 +771,21 @@ impl Engine {
                 self.previous_frame_end.as_mut().unwrap().cleanup_finished();
 
                 if self.recreate_swapchain {
-                    let (new_swapchain, new_images) = match self.swapchain.recreate(SwapchainCreateInfo {
-                        image_extent: self.dimensions.into(),
-                        ..self.swapchain.create_info()
-                    }) {
-                        Ok(r) => {
-                            // println!("recreate_swapchain Ok");
-                            r
-                        },
-                        Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => {
-                            println!("recreate_swapchain ImageExtentNotSupported");
-                            return
-                        },
-                        Err(_e) => panic!("failed to recreate swapchain: {_e}"),
-                    };
+                    let (new_swapchain, new_images) =
+                        match self.swapchain.recreate(SwapchainCreateInfo {
+                            image_extent: self.dimensions.into(),
+                            ..self.swapchain.create_info()
+                        }) {
+                            Ok(r) => {
+                                // println!("recreate_swapchain Ok");
+                                r
+                            }
+                            Err(SwapchainCreationError::ImageExtentNotSupported { .. }) => {
+                                println!("recreate_swapchain ImageExtentNotSupported");
+                                return;
+                            }
+                            Err(_e) => panic!("failed to recreate swapchain: {_e}"),
+                        };
 
                     self.swapchain = new_swapchain;
                     self.framebuffers = Engine::get_framebuffers(&new_images, &self.render_pass);
@@ -780,7 +798,7 @@ impl Engine {
                         Ok(r) => {
                             // println!("acquire_next_image Ok");
                             r
-                        },
+                        }
                         Err(AcquireError::OutOfDate) => {
                             // println!("acquire_next_image AcquireError::OutOfDate");
                             self.recreate_swapchain = true;
@@ -798,7 +816,7 @@ impl Engine {
                     self.queue.queue_family_index(),
                     CommandBufferUsage::OneTimeSubmit,
                 )
-                    .unwrap();
+                .unwrap();
                 builder
                     .begin_render_pass(
                         RenderPassBeginInfo {
@@ -826,7 +844,8 @@ impl Engine {
                 let command_buffer = builder.build().unwrap();
 
                 // println!("Future Start");
-                let future = self.previous_frame_end
+                let future = self
+                    .previous_frame_end
                     .take()
                     .unwrap()
                     .join(acquire_future)
@@ -834,7 +853,10 @@ impl Engine {
                     .unwrap()
                     .then_swapchain_present(
                         self.queue.clone(),
-                        SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
+                        SwapchainPresentInfo::swapchain_image_index(
+                            self.swapchain.clone(),
+                            image_index,
+                        ),
                     )
                     .then_signal_fence_and_flush();
 
@@ -857,11 +879,12 @@ impl Engine {
                 // Acquire swapchain future
                 let before_future = renderer.acquire().unwrap();
                 // Render gui
-                let after_future =
-                    self.egui.draw_on_image(before_future, renderer.swapchain_image_view());
+                let after_future = self
+                    .egui
+                    .draw_on_image(before_future, renderer.swapchain_image_view());
                 // Present swapchain
                 renderer.present(after_future, true);
-            },
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -882,7 +905,7 @@ impl Engine {
                     .downcast_ref::<Window>()
                     .unwrap()
                     .inner_size();
-            },
+            }
             _ => {}
         }
     }
@@ -906,16 +929,18 @@ fn main() {
         }
     }
 
-    let compute_pipeline_object = engine
-        .create_pipeline(cs_o::load(engine.device.clone()).expect("failed to create shader module"));
-    let compute_pipeline_pixel = engine
-        .create_pipeline(cs_p::load(engine.device.clone()).expect("failed to create shader module"));
+    let compute_pipeline_object = engine.create_pipeline(
+        cs_o::load(engine.device.clone()).expect("failed to create shader module"),
+    );
+    let compute_pipeline_pixel = engine.create_pipeline(
+        cs_p::load(engine.device.clone()).expect("failed to create shader module"),
+    );
 
     #[repr(i32)]
-    enum AttractorFunction{
+    enum AttractorFunction {
         Lorentz = 0,
         Clifford = 1,
-        Dream = 2
+        Dream = 2,
     }
 
     struct Config {
@@ -935,7 +960,7 @@ fn main() {
     const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
     const REDISH: [f32; 4] = [200.0 / 255.0, 9.0 / 255.0, 9.0 / 255.0, 1.0];
 
-    const SMALL_CONFIG: Config = Config{
+    const SMALL_CONFIG: Config = Config {
         dt: 0.1,
         mix_pixel: 0.05,
         mix_object: 0.99,
@@ -944,10 +969,10 @@ fn main() {
         function: AttractorFunction::Lorentz,
         abcd: [10.0, 28.0, 2.667, 0.0],
         background_color: BLUEISH,
-        particle_color: BLACK
+        particle_color: BLACK,
     };
 
-    const LARGE_CONFIG: Config = Config{
+    const LARGE_CONFIG: Config = Config {
         dt: 1.5,
         mix_pixel: 0.15,
         mix_object: 0.99,
@@ -956,10 +981,10 @@ fn main() {
         function: AttractorFunction::Lorentz,
         abcd: [10.0, 28.0, 2.667, 0.0],
         background_color: BLUEISH,
-        particle_color: BLACK
+        particle_color: BLACK,
     };
 
-    const CLIFFORD_CONFIG: Config = Config{
+    const CLIFFORD_CONFIG: Config = Config {
         dt: 0.3,
         mix_pixel: 0.02,
         mix_object: 0.999,
@@ -968,10 +993,10 @@ fn main() {
         function: AttractorFunction::Clifford,
         abcd: [-1.7, 1.8, -1.9, -0.4],
         background_color: BLUEISH,
-        particle_color: REDISH
+        particle_color: REDISH,
     };
 
-    const DREAM_CONFIG: Config = Config{
+    const DREAM_CONFIG: Config = Config {
         dt: 0.3,
         mix_pixel: 0.15,
         mix_object: 0.99,
@@ -980,7 +1005,7 @@ fn main() {
         function: AttractorFunction::Dream,
         abcd: [-2.8276, 1.2813, 1.9655, 0.597],
         background_color: BLACK,
-        particle_color: WHITE
+        particle_color: WHITE,
     };
 
     const CURRENT_CONFIG: Config = SMALL_CONFIG;
@@ -994,7 +1019,7 @@ fn main() {
         attractor_function: CURRENT_CONFIG.function as i32,
         abcd: CURRENT_CONFIG.abcd,
         background_color: CURRENT_CONFIG.background_color,
-        particle_color: CURRENT_CONFIG.particle_color
+        particle_color: CURRENT_CONFIG.particle_color,
     };
     let mut push_constants_pixel = cs_p::PushConstants {
         background_color: CURRENT_CONFIG.background_color,
@@ -1021,9 +1046,7 @@ fn main() {
     );
     let descriptor_set_pixel = engine.create_descriptor_set(
         compute_pipeline_pixel.clone(),
-        [
-            WriteDescriptorSet::image_view(4, engine.image_view.clone()),
-        ],
+        [WriteDescriptorSet::image_view(4, engine.image_view.clone())],
     );
 
     let pixel_command_buffer = Arc::new(engine.create_command_buffer(
@@ -1031,13 +1054,10 @@ fn main() {
         compute_pipeline_pixel.clone(),
         [128, 128, 1],
         push_constants_pixel,
-        CommandBufferUsage::OneTimeSubmit
+        CommandBufferUsage::OneTimeSubmit,
     ));
 
-    engine
-        .dispatch(pixel_command_buffer)
-        .wait(None)
-        .unwrap();
+    engine.dispatch(pixel_command_buffer).wait(None).unwrap();
 
     push_constants_pixel._pass += 1;
     let pixel_command_buffer = Arc::new(engine.create_command_buffer(
@@ -1045,12 +1065,16 @@ fn main() {
         compute_pipeline_pixel,
         [128, 128, 1],
         push_constants_pixel,
-        CommandBufferUsage::MultipleSubmit
+        CommandBufferUsage::MultipleSubmit,
     ));
 
     let mut last_time = time::Instant::now();
 
-    let mut particle_color: [f32; 3] = [push_constants_object.particle_color[0], push_constants_object.particle_color[1], push_constants_object.particle_color[2]];
+    let mut particle_color: [f32; 3] = [
+        push_constants_object.particle_color[0],
+        push_constants_object.particle_color[1],
+        push_constants_object.particle_color[2],
+    ];
     let mut left_mb_down = false;
     let mut reset_on_mod = false;
     let mut slider_range = 30.0;
@@ -1058,79 +1082,98 @@ fn main() {
     engine.event_loop.take().unwrap().run(move |event, _, cf| {
         match event {
             Event::RedrawEventsCleared => {
-
-
-
-
                 engine.egui.immediate_ui(|gui| {
                     let ctx = gui.context();
 
                     egui::CentralPanel::default().show(&ctx, |ui| {
                         let mut code: &str = "text";
-                            ui.vertical_centered(|ui| {
-                                ScrollArea::vertical().id_source("source").show(ui,
-                                    |ui| {
-                                        ui.add(
-                                            TextEdit::multiline(&mut code).font(TextStyle::Monospace),
-                                        );
-                                        ui.spacing_mut().slider_width = 300.0;
-                                        ui.add(Slider::new(&mut push_constants_object.dt, 0.0..=5.0)
-                                                         .step_by(0.0001)
-                                                         .fixed_decimals(3)
-                                                         .smart_aim(false)
-                                                         .drag_value_speed(0.05)
-                                                         .text("dT")
-                                                         .suffix("s"));
-                                        ui.add(Slider::new(&mut push_constants_object.abcd[0], -slider_range..=slider_range)
-                                            .step_by(0.0001)
-                                            .fixed_decimals(3)
-                                            .smart_aim(false)
-                                            .drag_value_speed(0.05)
-                                            .text("a"));
-                                        ui.add(Slider::new(&mut push_constants_object.abcd[1], -slider_range..=slider_range)
-                                            .step_by(0.0001)
-                                            .fixed_decimals(3)
-                                            .smart_aim(false)
-                                            .drag_value_speed(0.05)
-                                            .text("b"));
-                                        ui.add(Slider::new(&mut push_constants_object.abcd[2], -slider_range..=slider_range)
-                                            .step_by(0.0001)
-                                            .fixed_decimals(3)
-                                            .smart_aim(false)
-                                            .drag_value_speed(0.05)
-                                            .text("c"));
-                                        ui.add(Slider::new(&mut push_constants_object.abcd[3], -slider_range..=slider_range)
-                                            .step_by(0.0001)
-                                            .fixed_decimals(3)
-                                            .smart_aim(false)
-                                            .drag_value_speed(0.05)
-                                            .text("d"));
-                                        ui.add(Slider::new(&mut slider_range, 0.01..=30.0)
-                                            .step_by(0.0001)
-                                            .fixed_decimals(3)
-                                            .smart_aim(false)
-                                            .drag_value_speed(0.05)
-                                            .text("range"));
-                                        ui.add(Slider::new(&mut push_constants_object.iterations, 1..=30)
-                                            // .step_by(0.0001)
-                                            // .fixed_decimals(3)
-                                            // .smart_aim(false)
-                                            // .drag_value_speed(0.05)
-                                            .text("iterations"));
-                                        ui.add(egui::Checkbox::new(&mut reset_on_mod, "Reset on modification"));
-                                        egui::color_picker::color_edit_button_rgb(
-                                            ui,
-                                            &mut particle_color);
-                                    },
-                                )
-                            });
+                        ui.vertical_centered(|ui| {
+                            ScrollArea::vertical().id_source("source").show(ui, |ui| {
+                                ui.add(TextEdit::multiline(&mut code).font(TextStyle::Monospace));
+                                ui.spacing_mut().slider_width = 300.0;
+                                ui.add(
+                                    Slider::new(&mut push_constants_object.dt, 0.0..=5.0)
+                                        .step_by(0.0001)
+                                        .fixed_decimals(3)
+                                        .smart_aim(false)
+                                        .drag_value_speed(0.05)
+                                        .text("dT")
+                                        .suffix("s"),
+                                );
+                                ui.add(
+                                    Slider::new(
+                                        &mut push_constants_object.abcd[0],
+                                        -slider_range..=slider_range,
+                                    )
+                                    .step_by(0.0001)
+                                    .fixed_decimals(3)
+                                    .smart_aim(false)
+                                    .drag_value_speed(0.05)
+                                    .text("a"),
+                                );
+                                ui.add(
+                                    Slider::new(
+                                        &mut push_constants_object.abcd[1],
+                                        -slider_range..=slider_range,
+                                    )
+                                    .step_by(0.0001)
+                                    .fixed_decimals(3)
+                                    .smart_aim(false)
+                                    .drag_value_speed(0.05)
+                                    .text("b"),
+                                );
+                                ui.add(
+                                    Slider::new(
+                                        &mut push_constants_object.abcd[2],
+                                        -slider_range..=slider_range,
+                                    )
+                                    .step_by(0.0001)
+                                    .fixed_decimals(3)
+                                    .smart_aim(false)
+                                    .drag_value_speed(0.05)
+                                    .text("c"),
+                                );
+                                ui.add(
+                                    Slider::new(
+                                        &mut push_constants_object.abcd[3],
+                                        -slider_range..=slider_range,
+                                    )
+                                    .step_by(0.0001)
+                                    .fixed_decimals(3)
+                                    .smart_aim(false)
+                                    .drag_value_speed(0.05)
+                                    .text("d"),
+                                );
+                                ui.add(
+                                    Slider::new(&mut slider_range, 0.01..=30.0)
+                                        .step_by(0.0001)
+                                        .fixed_decimals(3)
+                                        .smart_aim(false)
+                                        .drag_value_speed(0.05)
+                                        .text("range"),
+                                );
+                                ui.add(
+                                    Slider::new(&mut push_constants_object.iterations, 1..=30)
+                                        // .step_by(0.0001)
+                                        // .fixed_decimals(3)
+                                        // .smart_aim(false)
+                                        // .drag_value_speed(0.05)
+                                        .text("iterations"),
+                                );
+                                ui.add(egui::Checkbox::new(
+                                    &mut reset_on_mod,
+                                    "Reset on modification",
+                                ));
+                                egui::color_picker::color_edit_button_rgb(ui, &mut particle_color);
+                            })
+                        });
                         push_constants_object.particle_color[0] = particle_color[0];
                         push_constants_object.particle_color[1] = particle_color[1];
                         push_constants_object.particle_color[2] = particle_color[2];
                     });
                 });
 
-                if reset_on_mod{
+                if reset_on_mod {
                     let attractor_objects = generate_random_objects(mul, ATTRACTOR_COUNT);
 
                     let object_buffer = engine.create_buffer_from_iter(
@@ -1148,41 +1191,48 @@ fn main() {
                     );
                 }
 
-
                 let object_command_buffer = Arc::new(engine.create_command_buffer(
                     descriptor_set_object.clone(),
                     compute_pipeline_object.clone(),
                     [ATTRACTOR_COUNT as u32, 1, 1],
                     push_constants_object,
-                    CommandBufferUsage::OneTimeSubmit
+                    CommandBufferUsage::OneTimeSubmit,
                 ));
 
-                engine.dispatch(object_command_buffer)
+                engine.dispatch(object_command_buffer).wait(None).unwrap();
+
+                engine
+                    .dispatch(pixel_command_buffer.clone())
                     .wait(None)
                     .unwrap();
 
-                engine.dispatch(pixel_command_buffer.clone())
-                    .wait(None)
-                    .unwrap();
-
-                println!("Time ms: {}", (time::Instant::now() - last_time).as_millis());
+                println!(
+                    "Time ms: {}",
+                    (time::Instant::now() - last_time).as_millis()
+                );
 
                 last_time = time::Instant::now();
 
                 push_constants_pixel._pass += 1;
                 push_constants_object.mouse_movement[0] = 0.0;
                 push_constants_object.mouse_movement[1] = 0.0;
-            },
-            Event::DeviceEvent{ event: DeviceEvent::MouseMotion {delta}, ..} =>  {
+            }
+            Event::DeviceEvent {
+                event: DeviceEvent::MouseMotion { delta },
+                ..
+            } => {
                 // if let  = event {
-                    let(x, y) = delta;
-                    if left_mb_down{
-                        push_constants_object.mouse_movement[0] = x as f32;
-                        push_constants_object.mouse_movement[1] = y as f32;
-                    }
+                let (x, y) = delta;
+                if left_mb_down {
+                    push_constants_object.mouse_movement[0] = x as f32;
+                    push_constants_object.mouse_movement[1] = y as f32;
+                }
                 // }
-            },
-            Event::WindowEvent{ ref event, window_id } =>  {
+            }
+            Event::WindowEvent {
+                ref event,
+                window_id,
+            } => {
                 if window_id == engine.main_window_id {
                     match event {
                         WindowEvent::MouseInput { state, button, .. } => {
@@ -1202,11 +1252,11 @@ fn main() {
                             }
                             println!("{:?}", input);
                         }
-                        _ => {},
+                        _ => {}
                     }
                 }
-            },
-            _ => { }
+            }
+            _ => {}
         }
         engine.handle_refresh(event, cf);
     });
@@ -1219,8 +1269,12 @@ fn generate_random_objects(mul: f32, count: usize) -> Vec<AttractorObject> {
 
     for _ in 0..count {
         attractor_objects.push(AttractorObject {
-            position: [(rng.gen::<f32>() - 0.5) * mul,
-                (rng.gen::<f32>() - 0.5) * mul, (rng.gen::<f32>() - 0.5) * mul, 0.0]
+            position: [
+                (rng.gen::<f32>() - 0.5) * mul,
+                (rng.gen::<f32>() - 0.5) * mul,
+                (rng.gen::<f32>() - 0.5) * mul,
+                0.0,
+            ],
         });
     }
 
