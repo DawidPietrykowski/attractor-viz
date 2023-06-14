@@ -2,7 +2,10 @@ use std::process::ExitCode;
 use std::sync::{Arc};
 use std::time;
 use egui_winit_vulkano::{egui, Gui, GuiConfig};
-use egui_winit_vulkano::egui::{ScrollArea, TextBuffer, TextEdit, TextStyle};
+use egui_winit_vulkano::egui::{Align, Align2, Color32, Frame, Margin, Rounding, ScrollArea, Slider, Stroke, TextBuffer, TextEdit, TextStyle, vec2};
+use egui_winit_vulkano::egui::color_picker::Alpha;
+use egui_winit_vulkano::egui::epaint::Shadow;
+use rand::prelude::ThreadRng;
 use rand::Rng;
 
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -36,7 +39,7 @@ use vulkano::{sync};
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::{FlushError, GpuFuture};
 use winit::event_loop::{ControlFlow, EventLoop};
-use winit::window::Window;
+use winit::window::{Window, WindowId};
 use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
 use vulkano::pipeline::graphics::vertex_input::Vertex;
 use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
@@ -44,7 +47,7 @@ use vulkano_util::context::{VulkanoConfig, VulkanoContext};
 use vulkano_util::renderer::VulkanoWindowRenderer;
 use vulkano_util::window::{VulkanoWindows, WindowDescriptor};
 use winit::dpi::PhysicalSize;
-use winit::event::{DeviceEvent, Event, VirtualKeyCode, WindowEvent};
+use winit::event::{DeviceEvent, ElementState, Event, MouseButton, VirtualKeyCode, WindowEvent};
 
 #[derive(BufferContents, Vertex)]
 #[repr(C)]
@@ -108,7 +111,8 @@ struct Engine {
     recreate_swapchain: bool,
     dimensions: PhysicalSize<u32>,
     egui: Gui,
-    windows: VulkanoWindows
+    egui_windows: VulkanoWindows,
+    main_window_id: WindowId
 }
 
 impl Engine {
@@ -251,6 +255,7 @@ impl Engine {
             .expect("failed to get surface capabilities");
 
         let window = surface.object().unwrap().downcast_ref::<Window>().unwrap();
+        let main_window_id = window.id();
         let dimensions = window.inner_size();
         let composite_alpha = caps.supported_composite_alpha.into_iter().next().unwrap();
         let image_format = Some(
@@ -439,7 +444,10 @@ impl Engine {
         let context = VulkanoContext::new(VulkanoConfig::default());
         // Vulkano windows (create one)
         let mut windows = VulkanoWindows::default();
-        windows.create_window(&event_loop, &context, &WindowDescriptor::default(), |ci| {
+        let mut descriptor = WindowDescriptor::default();
+        descriptor.width = 420.0;
+        descriptor.height = 420.0;
+        windows.create_window(&event_loop, &context, &descriptor, |ci| {
             ci.image_format = Some(vulkano::format::Format::B8G8R8A8_SRGB);
             ci.min_image_count = ci.min_image_count.max(2);
         });
@@ -468,8 +476,8 @@ impl Engine {
             recreate_swapchain: false,
             dimensions,
             egui,
-            windows
-            // renderer: *renderer
+            egui_windows: windows,
+            main_window_id
         }
     }
 
@@ -715,39 +723,30 @@ impl Engine {
                           event: Event<()>,
                          cf: &mut ControlFlow
     ) {
+        let renderer = self.egui_windows.get_primary_renderer_mut().unwrap();
         match event {
+            Event::WindowEvent { event, window_id } if window_id == renderer.window().id() => {
+                // Update Egui integration so the UI works!
+                let _pass_events_to_game = !self.egui.update(&event);
+                match event {
+                    WindowEvent::Resized(_) => {
+                        renderer.resize();
+                    }
+                    WindowEvent::ScaleFactorChanged { .. } => {
+                        renderer.resize();
+                    }
+                    WindowEvent::CloseRequested => {
+                        *cf = ControlFlow::Exit;
+                    }
+                    _ => {
+                        self.egui.update(&event);
+                    },
+                }
+            }
+            Event::MainEventsCleared => {
+                renderer.window().request_redraw();
+            }
             Event::RedrawEventsCleared => {
-                self.egui.immediate_ui(|gui| {
-                    let ctx = gui.context();
-                    egui::CentralPanel::default().show(&ctx, |ui| {
-
-                        ui.vertical_centered(|ui| {
-                            ui.add(egui::widgets::Label::new("Hi there!"));
-                            Engine::sized_text(ui, "Rich Text", 32.0);
-                        });
-                        ui.separator();
-                        let mut code: &str = "aaaaaaaaaaaa";
-                        ui.columns(2, |columns| {
-                            ScrollArea::vertical().id_source("source").show(
-                                &mut columns[0],
-                                |ui| {
-                                    ui.add(
-                                        TextEdit::multiline(&mut code).font(TextStyle::Monospace),
-                                    );
-                                },
-                            );
-                            // ScrollArea::vertical().id_source("rendered").show(
-                            //     &mut columns[1],
-                            //     |ui| {
-                            //         egui_demo_lib::easy_mark::easy_mark(ui, &code);
-                            //     },
-                            // );
-                        });
-                    });
-                });
-
-// Or
-
                 self.egui.begin_frame();
 
 
@@ -859,7 +858,6 @@ impl Engine {
                     }
                 }
 
-                let renderer = self.windows.get_primary_renderer_mut().unwrap();
                 // Render UI
                 // Acquire swapchain future
                 let before_future = renderer.acquire().unwrap();
@@ -892,13 +890,6 @@ impl Engine {
             },
             _ => {}
         }
-        match event {
-            Event::WindowEvent {event, ..} => {
-                self.egui.update(&event);
-            },
-            _ => {}
-        }
-
     }
 }
 
@@ -964,8 +955,8 @@ fn main() {
         dt: 1.5,
         mix_pixel: 0.15,
         mix_object: 0.99,
-        count: 0_500_000,
-        iterations: 15,
+        count: 0_100_000,
+        iterations: 10,
         function: AttractorFunction::LORENTZ,
         abcd: [10.0, 28.0, 2.667, 0.0],
         background_color: BLUEISH,
@@ -996,7 +987,7 @@ fn main() {
         particle_color: WHITE
     };
 
-    const CURRENT_CONFIG: Config = LARGE_CONFIG;
+    const CURRENT_CONFIG: Config = SMALL_CONFIG;
 
     let mut push_constants_object = cs_o::PushConstants {
         dt: CURRENT_CONFIG.dt,
@@ -1025,13 +1016,13 @@ fn main() {
             (rng.gen::<f32>() - 0.5) * mul, (rng.gen::<f32>() - 0.5) * mul, 0.0]});
     }
 
-    let object_buffer = engine.create_buffer_from_iter(
+    let mut object_buffer = engine.create_buffer_from_iter(
         attractor_objects,
         BufferUsage::STORAGE_BUFFER,
         MemoryUsage::Upload,
     );
 
-    let descriptor_set_object = engine.create_descriptor_set(
+    let mut descriptor_set_object = engine.create_descriptor_set(
         compute_pipeline_object.clone(),
         [
             WriteDescriptorSet::buffer(1, object_buffer.clone()),
@@ -1069,9 +1060,106 @@ fn main() {
 
     let mut last_time = time::Instant::now();
 
+    let mut particle_color: [f32; 3] = [push_constants_object.particle_color[0], push_constants_object.particle_color[1], push_constants_object.particle_color[2]];
+    let mut left_mb_down = false;
+    let mut reset_on_mod = false;
+    let mut slider_range = 30.0;
+
     engine.event_loop.take().unwrap().run(move |event, _, cf| {
         match event {
             Event::RedrawEventsCleared => {
+
+
+
+
+                engine.egui.immediate_ui(|gui| {
+                    let ctx = gui.context();
+
+                    egui::CentralPanel::default().show(&ctx, |ui| {
+                        let mut code: &str = "aaaaaaaaaaaa";
+                            ui.vertical_centered(|ui| {
+                                ScrollArea::vertical().id_source("source").show(ui,
+                                    |ui| {
+                                        ui.add(
+                                            TextEdit::multiline(&mut code).font(TextStyle::Monospace),
+                                        );
+                                        ui.spacing_mut().slider_width = 300.0;
+                                        ui.add(Slider::new(&mut push_constants_object.dt, 0.0..=5.0)
+                                                         .step_by(0.0001)
+                                                         .fixed_decimals(3)
+                                                         .smart_aim(false)
+                                                         .drag_value_speed(0.05)
+                                                         .text("dT")
+                                                         .suffix("s"));
+                                        ui.add(Slider::new(&mut push_constants_object.abcd[0], -slider_range..=slider_range)
+                                            .step_by(0.0001)
+                                            .fixed_decimals(3)
+                                            .smart_aim(false)
+                                            .drag_value_speed(0.05)
+                                            .text("a"));
+                                        ui.add(Slider::new(&mut push_constants_object.abcd[1], -slider_range..=slider_range)
+                                            .step_by(0.0001)
+                                            .fixed_decimals(3)
+                                            .smart_aim(false)
+                                            .drag_value_speed(0.05)
+                                            .text("b"));
+                                        ui.add(Slider::new(&mut push_constants_object.abcd[2], -slider_range..=slider_range)
+                                            .step_by(0.0001)
+                                            .fixed_decimals(3)
+                                            .smart_aim(false)
+                                            .drag_value_speed(0.05)
+                                            .text("c"));
+                                        ui.add(Slider::new(&mut push_constants_object.abcd[3], -slider_range..=slider_range)
+                                            .step_by(0.0001)
+                                            .fixed_decimals(3)
+                                            .smart_aim(false)
+                                            .drag_value_speed(0.05)
+                                            .text("d"));
+                                        ui.add(Slider::new(&mut slider_range, 0.01..=30.0)
+                                            .step_by(0.0001)
+                                            .fixed_decimals(3)
+                                            .smart_aim(false)
+                                            .drag_value_speed(0.05)
+                                            .text("range"));
+                                        ui.add(Slider::new(&mut push_constants_object.iterations, 1..=30)
+                                            // .step_by(0.0001)
+                                            // .fixed_decimals(3)
+                                            // .smart_aim(false)
+                                            // .drag_value_speed(0.05)
+                                            .text("iterations"));
+                                        ui.add(egui::Checkbox::new(&mut reset_on_mod, "Reset on modification"));
+                                        egui::color_picker::color_edit_button_rgb(
+                                            ui,
+                                            &mut particle_color);
+                                    },
+                                )
+                            });
+                        push_constants_object.particle_color[0] = particle_color[0];
+                        push_constants_object.particle_color[1] = particle_color[1];
+                        push_constants_object.particle_color[2] = particle_color[2];
+                    });
+                });
+
+                if reset_on_mod{
+                    // let mut attractor_objects: Vec<AttractorObject> = Vec::with_capacity(ATTRACTOR_COUNT);
+                    let attractor_objects = generate_random_objects(mul, ATTRACTOR_COUNT);
+
+                    object_buffer = engine.create_buffer_from_iter(
+                        attractor_objects,
+                        BufferUsage::STORAGE_BUFFER,
+                        MemoryUsage::Upload,
+                    );
+
+                    descriptor_set_object = engine.create_descriptor_set(
+                        compute_pipeline_object.clone(),
+                        [
+                            WriteDescriptorSet::buffer(1, object_buffer.clone()),
+                            WriteDescriptorSet::image_view(4, engine.image_view.clone()),
+                        ],
+                    );
+                }
+
+
                 let object_command_buffer = Arc::new(engine.create_command_buffer(
                     descriptor_set_object.clone(),
                     compute_pipeline_object.clone(),
@@ -1100,28 +1188,55 @@ fn main() {
                 match event {
                     DeviceEvent::MouseMotion {delta} => {
                         let(x, y) = *delta;
-                        push_constants_object.mouse_movement[0] = x as f32;
-                        push_constants_object.mouse_movement[1] = y as f32;
+                        if left_mb_down{
+                            push_constants_object.mouse_movement[0] = x as f32;
+                            push_constants_object.mouse_movement[1] = y as f32;
+                        }
                     },
                     _ => {},
                 }
             },
-            Event::WindowEvent{ ref event, .. } =>  {
-                match event {
-                    WindowEvent::KeyboardInput {input, ..} => {
-                        if input.virtual_keycode.is_none(){
-                            return;
+            Event::WindowEvent{ ref event, window_id } =>  {
+                if window_id == engine.main_window_id {
+                    match event {
+                        WindowEvent::MouseInput { state, button, .. } => {
+                            if *state == ElementState::Pressed && *button == MouseButton::Left {
+                                left_mb_down = true;
+                            }
+                            if *state == ElementState::Released && *button == MouseButton::Left {
+                                left_mb_down = false;
+                            }
                         }
-                        if input.virtual_keycode.unwrap() == VirtualKeyCode::Escape{
-                            *cf = ControlFlow::Exit;
+                        WindowEvent::KeyboardInput { input, .. } => {
+                            if input.virtual_keycode.is_none() {
+                                return;
+                            }
+                            if input.virtual_keycode.unwrap() == VirtualKeyCode::Escape {
+                                *cf = ControlFlow::Exit;
+                            }
+                            println!("{:?}", input);
                         }
-                        println!("{:?}", input);
+                        _ => {},
                     }
-                    _ => {},
                 }
             },
             _ => { }
         }
         engine.handle_refresh(event, cf);
     });
+}
+
+fn generate_random_objects(mul: f32, count: usize) -> Vec<AttractorObject> {
+    let mut rng: ThreadRng = ThreadRng::default();
+
+    let mut attractor_objects: Vec<AttractorObject> = Vec::with_capacity(count);
+
+    for _ in 0..count {
+        attractor_objects.push(AttractorObject {
+            position: [(rng.gen::<f32>() - 0.5) * mul,
+                (rng.gen::<f32>() - 0.5) * mul, (rng.gen::<f32>() - 0.5) * mul, 0.0]
+        });
+    }
+
+    attractor_objects
 }

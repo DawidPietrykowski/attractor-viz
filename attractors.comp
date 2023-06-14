@@ -62,7 +62,8 @@ void main(){
          vec4 color = mix(push_constants.particle_color, pixel, push_constants.mix);
 
          if ((coords.x >= 0 && coords.x < push_constants.screen_size.x)
-         && (coords.y >= 0 && coords.y < push_constants.screen_size.y))
+         && (coords.y >= 0 && coords.y < push_constants.screen_size.y)
+         && (i != 0 || push_constants.attractor_function == 0))
             imageStore(img_output, coords, color);
 
          if(push_constants.attractor_function == 0){
