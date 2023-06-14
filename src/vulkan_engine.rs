@@ -686,10 +686,6 @@ impl Engine {
             .collect()
     }
 
-    fn sized_text(ui: &mut egui::Ui, text: impl Into<String>, size: f32) {
-        ui.label(egui::RichText::new(text).size(size));
-    }
-
     pub fn handle_refresh(&mut self, event: Event<()>, cf: &mut ControlFlow) {
         let renderer = self.egui_windows.get_primary_renderer_mut().unwrap();
         match event {
