@@ -1,10 +1,7 @@
-use std::process::ExitCode;
 use std::sync::{Arc};
 use std::time;
 use egui_winit_vulkano::{egui, Gui, GuiConfig};
-use egui_winit_vulkano::egui::{Align, Align2, Color32, Frame, Margin, Rounding, ScrollArea, Slider, Stroke, TextBuffer, TextEdit, TextStyle, vec2};
-use egui_winit_vulkano::egui::color_picker::Alpha;
-use egui_winit_vulkano::egui::epaint::Shadow;
+use egui_winit_vulkano::egui::{ScrollArea, Slider, TextEdit, TextStyle};
 use rand::prelude::ThreadRng;
 use rand::Rng;
 
@@ -44,7 +41,6 @@ use vulkano::command_buffer::{RenderPassBeginInfo, SubpassContents};
 use vulkano::pipeline::graphics::vertex_input::Vertex;
 use vulkano::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano_util::context::{VulkanoConfig, VulkanoContext};
-use vulkano_util::renderer::VulkanoWindowRenderer;
 use vulkano_util::window::{VulkanoWindows, WindowDescriptor};
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, ElementState, Event, MouseButton, VirtualKeyCode, WindowEvent};
@@ -63,15 +59,15 @@ struct ShaderObject {
     // 4 * 4  16
     camera_rotation: [f32; 4],
     // 4 * 4  32
-    _PixelOffset: [f32; 2],
+    pixel_offset: [f32; 2],
     // 4 * 2  40
-    screenSize: [i32; 2],
+    screen_size: [i32; 2],
     // 4 * 2  48
     iterations: i32,
     // 4      52
-    _Seed: f32,
+    seed: f32,
     // 4      56
-    objectcount: i32,
+    object_count: i32,
     // 4      60
     _sample: i32,
     // 4      64
@@ -88,7 +84,7 @@ struct AttractorObject {
     position: [f32; 4],
 }
 
-// #[derive(Copy, Clone)]
+#[allow(dead_code)]
 struct Engine {
     device: Arc<Device>,
     memory_allocator: StandardMemoryAllocator,
@@ -115,6 +111,7 @@ struct Engine {
     main_window_id: WindowId
 }
 
+#[allow(dead_code)]
 impl Engine {
     fn new() -> Engine {
         use vulkano::instance::{Instance, InstanceCreateInfo};
@@ -178,13 +175,11 @@ impl Engine {
             })
             .expect("no device available");
 
-        let mut i = 0;
-        for dev in instance
+        for (i, dev) in instance
             .enumerate_physical_devices()
-            .expect("could not enumerate devices")
+            .expect("could not enumerate devices").enumerate()
         {
             println!("{} - {}", i, dev.properties().device_name);
-            i += 1;
         }
 
         for family in physical_device.queue_family_properties() {
@@ -409,8 +404,8 @@ impl Engine {
         let image_view = ImageView::new_default(image.clone()).unwrap();
 
         let graphics_pipeline = Engine::get_graphics_pipeline(
-            vs.clone(),
-            fs.clone(),
+            vs,
+            fs,
             render_pass.clone(),
             viewport.clone(),
             device.clone()
@@ -427,7 +422,7 @@ impl Engine {
         )
             .unwrap();
 
-        let mut previous_frame_end = Some(
+        let previous_frame_end = Some(
             uploads
                 .build()
                 .unwrap()
@@ -442,11 +437,12 @@ impl Engine {
 //         let mut gui = Gui::new_with_subpass(&event_loop, surface(), queue(), subpass, GuiConfig::default());
 
         let context = VulkanoContext::new(VulkanoConfig::default());
-        // Vulkano windows (create one)
         let mut windows = VulkanoWindows::default();
-        let mut descriptor = WindowDescriptor::default();
-        descriptor.width = 420.0;
-        descriptor.height = 420.0;
+        let descriptor = WindowDescriptor{
+            width: 420.0,
+            height: 420.0,
+            ..WindowDescriptor::default()
+        };
         windows.create_window(&event_loop, &context, &descriptor, |ci| {
             ci.image_format = Some(vulkano::format::Format::B8G8R8A8_SRGB);
             ci.min_image_count = ci.min_image_count.max(2);
@@ -562,7 +558,7 @@ impl Engine {
         )
         .expect("failed to create compute pipeline");
 
-        return compute_pipeline;
+        compute_pipeline
     }
 
     pub fn create_descriptor_set(
@@ -599,12 +595,11 @@ impl Engine {
         command_buffer: Arc<PrimaryAutoCommandBuffer>
     ) -> FenceSignalFuture<CommandBufferExecFuture<NowFuture>>
     {
-        let res = sync::now(self.device.clone())
+        sync::now(self.device.clone())
             .then_execute(self.queue.clone(), command_buffer)
             .unwrap()
             .then_signal_fence_and_flush()
-            .unwrap();
-        return res;
+            .unwrap()
     }
 
     pub fn create_command_buffer<Pc>(&self, descriptor_set: Arc<PersistentDescriptorSet>,
@@ -618,7 +613,7 @@ impl Engine {
             .bind_descriptor_sets(
                 PipelineBindPoint::Compute,
                 compute_pipeline.layout().clone(),
-                0 as u32,
+                0_u32,
                 descriptor_set,
             )
             .push_constants(compute_pipeline.layout().clone(), 0, push_constants)
@@ -656,7 +651,7 @@ impl Engine {
     ) -> Arc<GraphicsPipeline> {
         GraphicsPipeline::start()
             .vertex_input_state(MyVertex::per_vertex()
-                                    .definition(&vs.entry_point("main").unwrap().input_interface())
+                                    .definition(vs.entry_point("main").unwrap().input_interface())
                                     .unwrap()
             )
             .vertex_shader(vs.entry_point("main").unwrap(), ())
@@ -771,7 +766,7 @@ impl Engine {
                             println!("recreate_swapchain ImageExtentNotSupported");
                             return
                         },
-                        Err(e) => panic!("failed to recreate swapchain: {e}"),
+                        Err(_e) => panic!("failed to recreate swapchain: {_e}"),
                     };
 
                     self.swapchain = new_swapchain;
@@ -791,7 +786,7 @@ impl Engine {
                             self.recreate_swapchain = true;
                             return;
                         }
-                        Err(e) => panic!("failed to acquire next image: {e}"),
+                        Err(_e) => panic!("failed to acquire next image: {_e}"),
                     };
 
                 if suboptimal {
@@ -852,8 +847,8 @@ impl Engine {
                         self.recreate_swapchain = true;
                         self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
                     }
-                    Err(e) => {
-                        println!("failed to flush future: {e}");
+                    Err(_e) => {
+                        println!("failed to flush future: {_e}");
                         self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
                     }
                 }
@@ -893,6 +888,7 @@ impl Engine {
     }
 }
 
+#[allow(dead_code)]
 fn main() {
     let mut engine: Engine = Engine::new();
 
@@ -917,9 +913,9 @@ fn main() {
 
     #[repr(i32)]
     enum AttractorFunction{
-        LORENTZ = 0,
-        CLIFFORD = 1,
-        DREAM = 2
+        Lorentz = 0,
+        Clifford = 1,
+        Dream = 2
     }
 
     struct Config {
@@ -934,7 +930,7 @@ fn main() {
         particle_color: [f32; 4],
     }
 
-    const BLUEISH: [f32; 4] = [209.0 / 255.0, 227.0 / 255.0, 255.0 / 255.0, 1.0];
+    const BLUEISH: [f32; 4] = [209.0 / 255.0, 227.0 / 255.0, 1.0, 1.0];
     const WHITE: [f32; 4] = [1.0; 4];
     const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
     const REDISH: [f32; 4] = [200.0 / 255.0, 9.0 / 255.0, 9.0 / 255.0, 1.0];
@@ -945,7 +941,7 @@ fn main() {
         mix_object: 0.99,
         count: 5000,
         iterations: 100,
-        function: AttractorFunction::LORENTZ,
+        function: AttractorFunction::Lorentz,
         abcd: [10.0, 28.0, 2.667, 0.0],
         background_color: BLUEISH,
         particle_color: BLACK
@@ -955,9 +951,9 @@ fn main() {
         dt: 1.5,
         mix_pixel: 0.15,
         mix_object: 0.99,
-        count: 0_100_000,
+        count: 100_000,
         iterations: 10,
-        function: AttractorFunction::LORENTZ,
+        function: AttractorFunction::Lorentz,
         abcd: [10.0, 28.0, 2.667, 0.0],
         background_color: BLUEISH,
         particle_color: BLACK
@@ -969,7 +965,7 @@ fn main() {
         mix_object: 0.999,
         count: 100_000,
         iterations: 30,
-        function: AttractorFunction::CLIFFORD,
+        function: AttractorFunction::Clifford,
         abcd: [-1.7, 1.8, -1.9, -0.4],
         background_color: BLUEISH,
         particle_color: REDISH
@@ -981,7 +977,7 @@ fn main() {
         mix_object: 0.99,
         count: 100_000,
         iterations: 30,
-        function: AttractorFunction::DREAM,
+        function: AttractorFunction::Dream,
         abcd: [-2.8276, 1.2813, 1.9655, 0.597],
         background_color: BLACK,
         particle_color: WHITE
@@ -1002,21 +998,15 @@ fn main() {
     };
     let mut push_constants_pixel = cs_p::PushConstants {
         background_color: CURRENT_CONFIG.background_color,
-        _pass: 0 as i32,
+        _pass: 0_i32,
         mix: CURRENT_CONFIG.mix_pixel,
     };
 
-    let mut rng = rand::thread_rng();
     let mul: f32 = 1.0;
 
     const ATTRACTOR_COUNT: usize = CURRENT_CONFIG.count as usize;
-    let mut attractor_objects: Vec<AttractorObject> = Vec::with_capacity(ATTRACTOR_COUNT);
-    for _ in 0..ATTRACTOR_COUNT {
-        attractor_objects.push(AttractorObject{position: [(rng.gen::<f32>() - 0.5) * mul,
-            (rng.gen::<f32>() - 0.5) * mul, (rng.gen::<f32>() - 0.5) * mul, 0.0]});
-    }
-
-    let mut object_buffer = engine.create_buffer_from_iter(
+    let attractor_objects: Vec<AttractorObject> = generate_random_objects(1.0, ATTRACTOR_COUNT);
+    let object_buffer = engine.create_buffer_from_iter(
         attractor_objects,
         BufferUsage::STORAGE_BUFFER,
         MemoryUsage::Upload,
@@ -1025,7 +1015,7 @@ fn main() {
     let mut descriptor_set_object = engine.create_descriptor_set(
         compute_pipeline_object.clone(),
         [
-            WriteDescriptorSet::buffer(1, object_buffer.clone()),
+            WriteDescriptorSet::buffer(1, object_buffer),
             WriteDescriptorSet::image_view(4, engine.image_view.clone()),
         ],
     );
@@ -1051,8 +1041,8 @@ fn main() {
 
     push_constants_pixel._pass += 1;
     let pixel_command_buffer = Arc::new(engine.create_command_buffer(
-        descriptor_set_pixel.clone(),
-        compute_pipeline_pixel.clone(),
+        descriptor_set_pixel,
+        compute_pipeline_pixel,
         [128, 128, 1],
         push_constants_pixel,
         CommandBufferUsage::MultipleSubmit
@@ -1076,7 +1066,7 @@ fn main() {
                     let ctx = gui.context();
 
                     egui::CentralPanel::default().show(&ctx, |ui| {
-                        let mut code: &str = "aaaaaaaaaaaa";
+                        let mut code: &str = "text";
                             ui.vertical_centered(|ui| {
                                 ScrollArea::vertical().id_source("source").show(ui,
                                     |ui| {
@@ -1141,10 +1131,9 @@ fn main() {
                 });
 
                 if reset_on_mod{
-                    // let mut attractor_objects: Vec<AttractorObject> = Vec::with_capacity(ATTRACTOR_COUNT);
                     let attractor_objects = generate_random_objects(mul, ATTRACTOR_COUNT);
 
-                    object_buffer = engine.create_buffer_from_iter(
+                    let object_buffer = engine.create_buffer_from_iter(
                         attractor_objects,
                         BufferUsage::STORAGE_BUFFER,
                         MemoryUsage::Upload,
@@ -1153,7 +1142,7 @@ fn main() {
                     descriptor_set_object = engine.create_descriptor_set(
                         compute_pipeline_object.clone(),
                         [
-                            WriteDescriptorSet::buffer(1, object_buffer.clone()),
+                            WriteDescriptorSet::buffer(1, object_buffer),
                             WriteDescriptorSet::image_view(4, engine.image_view.clone()),
                         ],
                     );
@@ -1168,7 +1157,7 @@ fn main() {
                     CommandBufferUsage::OneTimeSubmit
                 ));
 
-                engine.dispatch(object_command_buffer.clone())
+                engine.dispatch(object_command_buffer)
                     .wait(None)
                     .unwrap();
 
@@ -1184,17 +1173,14 @@ fn main() {
                 push_constants_object.mouse_movement[0] = 0.0;
                 push_constants_object.mouse_movement[1] = 0.0;
             },
-            Event::DeviceEvent{ ref event, .. } =>  {
-                match event {
-                    DeviceEvent::MouseMotion {delta} => {
-                        let(x, y) = *delta;
-                        if left_mb_down{
-                            push_constants_object.mouse_movement[0] = x as f32;
-                            push_constants_object.mouse_movement[1] = y as f32;
-                        }
-                    },
-                    _ => {},
-                }
+            Event::DeviceEvent{ event: DeviceEvent::MouseMotion {delta}, ..} =>  {
+                // if let  = event {
+                    let(x, y) = delta;
+                    if left_mb_down{
+                        push_constants_object.mouse_movement[0] = x as f32;
+                        push_constants_object.mouse_movement[1] = y as f32;
+                    }
+                // }
             },
             Event::WindowEvent{ ref event, window_id } =>  {
                 if window_id == engine.main_window_id {
