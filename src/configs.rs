@@ -5,12 +5,14 @@ const REDISH: [f32; 4] = [200.0 / 255.0, 9.0 / 255.0, 9.0 / 255.0, 1.0];
 
 #[repr(i32)]
 #[allow(dead_code)]
+#[derive(PartialEq, Debug, Copy, Clone)]
 pub enum AttractorFunction {
     Lorentz = 0,
     Clifford = 1,
     Dream = 2,
 }
 
+#[derive(PartialEq, Debug, Copy, Clone)]
 pub struct Config<'a> {
     pub name: &'a str,
     pub dt: f32,
@@ -80,6 +82,7 @@ pub const DREAM_CONFIG: Config = Config {
     particle_color: WHITE,
 };
 
+pub static ALL_CONFIGS: [Config; 4] = [SMALL_CONFIG, LARGE_CONFIG, CLIFFORD_CONFIG, DREAM_CONFIG];
 // #[allow(dead_code)]
 // pub enum DefaultConfigs<'a> {
 //     SmallConfig(Config<'a>),
