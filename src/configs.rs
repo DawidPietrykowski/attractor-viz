@@ -3,6 +3,28 @@ const WHITE: [f32; 4] = [1.0; 4];
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const REDISH: [f32; 4] = [200.0 / 255.0, 9.0 / 255.0, 9.0 / 255.0, 1.0];
 
+macro_rules! apply_config_object {
+    ( $pc:ident, $conf:ident ) => {{
+        $pc.dt = $conf.dt;
+        $pc.mix = $conf.mix_object;
+        $pc.iterations = $conf.iterations;
+        $pc.attractor_function = $conf.function as i32;
+        $pc.abcd = $conf.abcd;
+        $pc.background_color = $conf.background_color;
+        $pc.particle_color = $conf.particle_color;
+    }};
+}
+
+macro_rules! apply_config_pixel {
+    ( $pc:ident, $conf:ident ) => {{
+        $pc.mix = $conf.mix_pixel;
+        $pc.background_color = $conf.background_color;
+    }};
+}
+
+pub(crate) use apply_config_object;
+pub(crate) use apply_config_pixel;
+
 #[repr(i32)]
 #[allow(dead_code)]
 #[derive(PartialEq, Debug, Copy, Clone)]

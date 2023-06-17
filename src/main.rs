@@ -23,24 +23,6 @@ use winit::event_loop::ControlFlow;
 
 use crate::vulkan_engine::Engine;
 
-macro_rules! apply_config_object {
-    ( $pc:ident, $conf:ident ) => {{
-        $pc.dt = $conf.dt;
-        $pc.mix = $conf.mix_object;
-        $pc.iterations = $conf.iterations;
-        $pc.attractor_function = $conf.function as i32;
-        $pc.abcd = $conf.abcd;
-        $pc.background_color = $conf.background_color;
-        $pc.particle_color = $conf.particle_color;
-    }};
-}
-
-macro_rules! apply_config_pixel {
-    ( $pc:ident, $conf:ident ) => {{
-        $pc.mix = $conf.mix_pixel;
-        $pc.background_color = $conf.background_color;
-    }};
-}
 
 #[derive(BufferContents, Clone, Copy)]
 #[repr(C)]
@@ -99,8 +81,6 @@ fn main() {
         cs_p::load(engine.device.clone()).expect("failed to create shader module"),
     );
 
-    let mut selected_config: Config = ALL_CONFIGS[2];
-
     let mut push_constants_object = cs_o::PushConstants {
         dt: 1.0,
         mix: 0.99,
@@ -119,6 +99,7 @@ fn main() {
         mix: 0.1,
     };
 
+    let mut selected_config: Config = *ALL_CONFIGS.first().expect("Config list empty");
     apply_config_object!(push_constants_object, selected_config);
     apply_config_pixel!(push_constants_pixel, selected_config);
 
@@ -146,7 +127,7 @@ fn main() {
 
     let mut last_time = time::Instant::now();
 
-    // let mut current_config: DefaultConfigs = DefaultConfigs::SmallConfig(SMALL_CONFIG);
+    let mut animated_values: [bool; 4] = [false; 4];
 
     engine
         .event_loop
@@ -179,6 +160,9 @@ fn main() {
                                             .text(String::from("abcd".chars().nth(i).unwrap())),
                                         );
                                     }
+                                    for i in 0..animated_values.len() {
+                                        ui.add(egui::Checkbox::new(&mut animated_values[i], String::from("abcd".chars().nth(i).unwrap())));
+                                    }
                                     ALL_CONFIGS.iter().for_each(|c| {
                                         if ui
                                             .add(egui::widgets::SelectableLabel::new(
@@ -202,7 +186,7 @@ fn main() {
                                                 push_constants_object.particle_color[2],
                                             ];
                                             push_constants_pixel.pass = 0;
-                                            attractor_count = selected_config.count as usize;
+                                            new_attractor_count = selected_config.count as usize;
                                             reset_next = true;
                                         }
                                     });
@@ -243,6 +227,12 @@ fn main() {
                             &compute_pipeline_object,
                             attractor_objects,
                         );
+                    }
+
+                    for i in 0..4{
+                        if animated_values[i]{
+                            push_constants_object.abcd[i] += 0.001;
+                        }
                     }
 
                     let object_command_buffer = Arc::new(engine.create_command_buffer(
@@ -320,19 +310,6 @@ fn main() {
             engine.handle_refresh(event, cf);
         }));
 }
-
-// fn update_push_contstants<T>(selected_config: &mut Config, push_constants_object: T) -> T
-// where T: {
-//     let push: T;
-//     push.dt = selected_config.dt;
-//     push.mix = selected_config.mix_object;
-//     push.iterations = selected_config.iterations;
-//     push.attractor_function = selected_config.function as i32;
-//     push.abcd = selected_config.abcd;
-//     push.background_color = selected_config.background_color;
-//     push.particle_color = selected_config.particle_color;
-//     push
-// }
 
 fn get_pixel_command_buffer<Pc>(
     engine: &mut Engine,
