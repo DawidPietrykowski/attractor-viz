@@ -1,0 +1,41 @@
+configs:
+  - name: "Small lorentz"
+    dt: 0.1
+    mix_pixel: 0.05
+    mix_object: 0.99
+    count: 5000
+    iterations: 100
+    function: Lorentz
+    abcd: [10.0, 28.0, 2.667, 0.0]
+    background_color: [0.81, 0.89, 1.0, 1.0]
+    particle_color: [0.0, 0.0, 0.0, 0.0]
+  - name: "Large lorentz"
+    dt: 1.5
+    mix_pixel: 0.15
+    mix_object: 0.99
+    count: 1000000
+    iterations: 5
+    function: Lorentz
+    abcd: [10.0, 28.0, 2.667, 0.0]
+    background_color: [0.81, 0.89, 1.0, 1.0]
+    particle_color: [0.0, 0.0, 0.0, 0.0]
+  - name: "Clifford"
+    dt: 0.3
+    mix_pixel: 0.02
+    mix_object: 0.999
+    count: 100000
+    iterations: 30
+    function: Clifford
+    abcd: [-1.7, 1.8, -1.9, -0.4]
+    background_color: [0.81, 0.89, 1.0, 1.0]
+    particle_color: [0.78, 0.035, 0.035, 1.0]
+  - name: "Dream"
+    dt: 0.3
+    mix_pixel: 0.15
+    mix_object: 0.99
+    count: 100000
+    iterations: 30
+    function: Dream
+    abcd: [-2.8276, 1.2813, 1.9655, 0.597]
+    background_color: [0.0, 0.0, 0.0, 1.0]
+    particle_color: [1.0, 1.0, 1.0, 1.0]

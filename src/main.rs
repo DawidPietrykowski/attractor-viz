@@ -23,7 +23,6 @@ use winit::event_loop::ControlFlow;
 
 use crate::vulkan_engine::Engine;
 
-
 #[derive(BufferContents, Clone, Copy)]
 #[repr(C)]
 struct ShaderObject {
@@ -58,6 +57,12 @@ struct AttractorObject {
 
 #[allow(dead_code)]
 fn main() {
+    let configs = serde_yaml::from_str::<ConfigFile>(include_str!("configs.yaml"))
+        .expect("Failed to parse YAML.")
+        .configs;
+
+    println!("{:?}", configs);
+
     let mut engine: Engine = Engine::new();
 
     mod cs_o {
@@ -100,22 +105,18 @@ fn main() {
     };
 
     let mut selected_config: Config = *ALL_CONFIGS.first().expect("Config list empty");
-    apply_config_object!(push_constants_object, selected_config);
-    apply_config_pixel!(push_constants_pixel, selected_config);
-
-    let mut particle_color: [f32; 3] = [
-        push_constants_object.particle_color[0],
-        push_constants_object.particle_color[1],
-        push_constants_object.particle_color[2],
-    ];
     let mut left_mb_down = false;
     let mut reset_on_mod = false;
     let mut reset_next = false;
     let mut slider_range = 30.0;
     let mut mul: f32 = 1.0;
-
+    let mut animated_values: [f32; 4] = [0.0; 4];
     let mut attractor_count: usize = selected_config.count as usize;
     let mut new_attractor_count = attractor_count;
+
+    apply_config_object!(push_constants_object, selected_config);
+    apply_config_pixel!(push_constants_pixel, selected_config);
+
     let attractor_objects: Vec<AttractorObject> = generate_random_objects(1.0, attractor_count);
     let mut descriptor_set_object =
         get_object_buffer_descriptor(&mut engine, &compute_pipeline_object, attractor_objects);
@@ -126,9 +127,6 @@ fn main() {
     push_constants_pixel.pass += 1;
 
     let mut last_time = time::Instant::now();
-
-    let mut animated_values: [bool; 4] = [false; 4];
-
     engine
         .event_loop
         .take()
@@ -151,19 +149,23 @@ fn main() {
                                             .text("dT")
                                             .suffix("s"),
                                     );
-                                    for i in 0..push_constants_object.abcd.len() {
+                                    for (i, val) in
+                                        push_constants_object.abcd.iter_mut().enumerate()
+                                    {
                                         ui.add(
-                                            add_ranged_slider(
-                                                &mut push_constants_object.abcd[i],
-                                                -slider_range..=slider_range,
-                                            )
-                                            .text(String::from("abcd".chars().nth(i).unwrap())),
+                                            add_ranged_slider(val, -slider_range..=slider_range)
+                                                .text(String::from("abcd".chars().nth(i).unwrap())),
                                         );
                                     }
-                                    for i in 0..animated_values.len() {
-                                        ui.add(egui::Checkbox::new(&mut animated_values[i], String::from("abcd".chars().nth(i).unwrap())));
+                                    for (i, val) in animated_values.iter_mut().enumerate() {
+                                        ui.add(
+                                            add_ranged_slider(val, -0.01..=0.01)
+                                                .fixed_decimals(5)
+                                                .step_by(0.00001)
+                                                .text(String::from("abcd".chars().nth(i).unwrap())),
+                                        );
                                     }
-                                    ALL_CONFIGS.iter().for_each(|c| {
+                                    configs.iter().for_each(|c| {
                                         if ui
                                             .add(egui::widgets::SelectableLabel::new(
                                                 selected_config == *c,
@@ -180,11 +182,6 @@ fn main() {
                                                 push_constants_pixel,
                                                 selected_config
                                             );
-                                            particle_color = [
-                                                push_constants_object.particle_color[0],
-                                                push_constants_object.particle_color[1],
-                                                push_constants_object.particle_color[2],
-                                            ];
                                             push_constants_pixel.pass = 0;
                                             new_attractor_count = selected_config.count as usize;
                                             reset_next = true;
@@ -194,8 +191,16 @@ fn main() {
                                         Slider::new(&mut slider_range, 0.01..=50.0).text("range"),
                                     );
                                     ui.add(
-                                        Slider::new(&mut push_constants_object.iterations, 1..=50)
+                                        Slider::new(&mut push_constants_object.iterations, 1..=500)
                                             .text("iterations"),
+                                    );
+                                    ui.add(
+                                        Slider::new(&mut push_constants_pixel.mix, 0.0..=0.5)
+                                            .text("mix pixel"),
+                                    );
+                                    ui.add(
+                                        Slider::new(&mut push_constants_object.mix, 0.9..=0.9999)
+                                            .text("mix object"),
                                     );
                                     ui.add(Slider::new(&mut mul, 0.0..=100.0).text("multiplier"));
                                     ui.add(
@@ -206,17 +211,24 @@ fn main() {
                                         &mut reset_on_mod,
                                         "Reset on modification",
                                     ));
-                                    egui::color_picker::color_edit_button_rgb(
+                                    color_edit_button_rgb4(
                                         ui,
-                                        &mut particle_color,
+                                        &mut push_constants_object.particle_color,
+                                    );
+                                    color_edit_button_rgb4(
+                                        ui,
+                                        &mut push_constants_object.background_color,
                                     );
                                 })
                             });
-                            push_constants_object.particle_color[0] = particle_color[0];
-                            push_constants_object.particle_color[1] = particle_color[1];
-                            push_constants_object.particle_color[2] = particle_color[2];
+                            push_constants_pixel.background_color[..4]
+                                .clone_from_slice(&push_constants_object.background_color);
                         });
                     });
+
+                    for (i, val) in animated_values.iter().enumerate() {
+                        push_constants_object.abcd[i] += val;
+                    }
 
                     if reset_on_mod || reset_next {
                         reset_next = false;
@@ -228,13 +240,6 @@ fn main() {
                             attractor_objects,
                         );
                     }
-
-                    for i in 0..4{
-                        if animated_values[i]{
-                            push_constants_object.abcd[i] += 0.001;
-                        }
-                    }
-
                     let object_command_buffer = Arc::new(engine.create_command_buffer(
                         descriptor_set_object.clone(),
                         compute_pipeline_object.clone(),
@@ -382,4 +387,17 @@ fn generate_random_objects(mul: f32, count: usize) -> Vec<AttractorObject> {
     }
 
     attractor_objects
+}
+
+pub fn color_edit_button_rgb4(ui: &mut egui::Ui, rgb: &mut [f32; 4]) -> egui::Response {
+    let mut rgba = egui::Rgba::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let response = egui::color_picker::color_edit_button_rgba(
+        ui,
+        &mut rgba,
+        egui::color_picker::Alpha::Opaque,
+    );
+    rgb[0] = rgba[0];
+    rgb[1] = rgba[1];
+    rgb[2] = rgba[2];
+    response
 }

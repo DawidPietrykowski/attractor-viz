@@ -1,7 +1,7 @@
-const BLUEISH: [f32; 4] = [209.0 / 255.0, 227.0 / 255.0, 1.0, 1.0];
-const WHITE: [f32; 4] = [1.0; 4];
-const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
-const REDISH: [f32; 4] = [200.0 / 255.0, 9.0 / 255.0, 9.0 / 255.0, 1.0];
+pub const BLUEISH: [f32; 4] = [209.0 / 255.0, 227.0 / 255.0, 1.0, 1.0];
+pub const WHITE: [f32; 4] = [1.0; 4];
+pub const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+pub const REDISH: [f32; 4] = [200.0 / 255.0, 9.0 / 255.0, 9.0 / 255.0, 1.0];
 
 macro_rules! apply_config_object {
     ( $pc:ident, $conf:ident ) => {{
@@ -25,16 +25,18 @@ macro_rules! apply_config_pixel {
 pub(crate) use apply_config_object;
 pub(crate) use apply_config_pixel;
 
+use serde::{Deserialize, Serialize};
+
 #[repr(i32)]
 #[allow(dead_code)]
-#[derive(PartialEq, Debug, Copy, Clone)]
+#[derive(PartialEq, Debug, Copy, Clone, Serialize, Deserialize)]
 pub enum AttractorFunction {
     Lorentz = 0,
     Clifford = 1,
     Dream = 2,
 }
 
-#[derive(PartialEq, Debug, Copy, Clone)]
+#[derive(PartialEq, Debug, Copy, Clone, Serialize, Deserialize)]
 pub struct Config<'a> {
     pub name: &'a str,
     pub dt: f32,
@@ -105,10 +107,12 @@ pub const DREAM_CONFIG: Config = Config {
 };
 
 pub static ALL_CONFIGS: [Config; 4] = [SMALL_CONFIG, LARGE_CONFIG, CLIFFORD_CONFIG, DREAM_CONFIG];
-// #[allow(dead_code)]
-// pub enum DefaultConfigs<'a> {
-//     SmallConfig(Config<'a>),
-//     LargeConfig(Config<'a>),
-//     CliffordConfig(Config<'a>),
-//     DreamConfig(Config<'a>)
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ConfigFile<'a> {
+    #[serde(borrow)]
+    pub(crate) configs: Vec<Config<'a>>,
+}
+
+// pub fn load_configs() -> ConfigFile<'static> {
 // }

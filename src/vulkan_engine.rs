@@ -1,4 +1,4 @@
-use egui_winit_vulkano::{egui, Gui, GuiConfig};
+use egui_winit_vulkano::{Gui, GuiConfig};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::allocator::{
@@ -404,7 +404,7 @@ impl Engine {
         let mut windows = VulkanoWindows::default();
         let descriptor = WindowDescriptor {
             width: 420.0,
-            height: 420.0,
+            height: 520.0,
             ..WindowDescriptor::default()
         };
         windows.create_window(&event_loop, &context, &descriptor, |ci| {
