@@ -3,11 +3,13 @@ mod vulkan_engine;
 
 use closure::closure;
 use egui_winit_vulkano::egui;
-use egui_winit_vulkano::egui::{emath, ScrollArea, Slider};
+use egui_winit_vulkano::egui::{emath, Response, ScrollArea, Slider};
 use rand::prelude::ThreadRng;
 use rand::Rng;
 use std::sync::Arc;
 use std::time;
+use egui_winit_vulkano::egui::color_picker::Alpha;
+use egui_winit_vulkano::egui::ecolor::{gamma_from_linear, linear_from_gamma};
 
 use vulkano::buffer::{BufferContents, BufferUsage};
 use vulkano::command_buffer::{CommandBufferUsage, PrimaryAutoCommandBuffer};
@@ -90,16 +92,18 @@ fn generate_ui(ctx: egui::Context, gui_config: &mut GuiConfigs, available_config
                             .text(String::from("abcd".chars().nth(i).unwrap())),
                     );
                 }
-                available_configs.iter().for_each(|c| {
-                    if ui
-                        .add(egui::widgets::SelectableLabel::new(
-                            gui_config.selected_config == *c,
-                            c.clone().name,
-                        ))
-                        .clicked()
-                    {
-                        gui_config.selected_config = c.clone();
-                    }
+                ui.horizontal_wrapped(|ui| {
+                    available_configs.iter().for_each(|c| {
+                        if ui
+                            .add(egui::widgets::SelectableLabel::new(
+                                gui_config.selected_config == *c,
+                                c.clone().name,
+                            ))
+                            .clicked()
+                        {
+                            gui_config.selected_config = c.clone();
+                        }
+                    });
                 });
                 ui.add(Slider::new(&mut gui_config.slider_range, 0.01..=50.0).text("range"));
                 ui.add(
@@ -120,29 +124,32 @@ fn generate_ui(ctx: egui::Context, gui_config: &mut GuiConfigs, available_config
                 );
                 ui.add(egui::Checkbox::new(
                     &mut gui_config.reset_each_frame,
-                    "Reset on modification",
+                    "Reset after drawing",
                 ));
-                color_edit_button_rgb4(ui, &mut gui_config.selected_config.particle_color);
-                color_edit_button_rgb4(ui, &mut gui_config.selected_config.background_color);
+                ui.horizontal_centered(|ui|{
+                    color_edit_button_rgb4(ui, &mut gui_config.selected_config.particle_color);
+                    color_edit_button_rgb4(ui, &mut gui_config.selected_config.background_color);
+                });
             })
         });
     });
 }
 
 fn config_from_gui(gui_config: &GuiConfigs) -> Config {
-    Config {
-        name: "".to_string(),
-        count: gui_config.selected_config.count as u32,
-        dt: gui_config.selected_config.dt,
-        mix_object: gui_config.selected_config.mix_object,
-        mix_pixel: gui_config.selected_config.mix_pixel,
-        iterations: gui_config.selected_config.iterations,
-        function: gui_config.selected_config.function,
-        abcd: gui_config.selected_config.abcd,
-        background_color: gui_config.selected_config.background_color,
-        particle_color: gui_config.selected_config.particle_color,
-        mul: gui_config.selected_config.mul,
-    }
+    // Config {
+    //     name: gui_config.selected_config.name.clone(),
+    //     count: gui_config.selected_config.count,
+    //     dt: gui_config.selected_config.dt,
+    //     mix_object: gui_config.selected_config.mix_object,
+    //     mix_pixel: gui_config.selected_config.mix_pixel,
+    //     iterations: gui_config.selected_config.iterations,
+    //     function: gui_config.selected_config.function,
+    //     abcd: gui_config.selected_config.abcd,
+    //     background_color: gui_config.selected_config.background_color,
+    //     particle_color: gui_config.selected_config.particle_color,
+    //     mul: gui_config.selected_config.mul,
+    // }
+    gui_config.selected_config.clone()
 }
 
 #[allow(dead_code)]
@@ -216,8 +223,6 @@ fn main() {
     engine.dispatch(pixel_command_buffer).wait(None).unwrap();
     push_constants_pixel.pass += 1;
 
-    println!("{:?}", gui_config.selected_config.particle_color);
-
     let mut last_time = time::Instant::now();
     engine
         .event_loop
@@ -235,9 +240,7 @@ fn main() {
                     apply_config_object!(push_constants_object, tmp_conf);
                     apply_config_pixel!(push_constants_pixel, tmp_conf);
 
-                    if selected_config != gui_config.selected_config {
-
-    println!("{:?}", gui_config.selected_config.particle_color);
+                    if selected_config.name != gui_config.selected_config.name {
                         selected_config = gui_config.selected_config.clone();
                         apply_config_object!(push_constants_object, selected_config);
                         apply_config_pixel!(push_constants_pixel, selected_config);
@@ -248,11 +251,10 @@ fn main() {
                         println!("{:?}", push_constants_object.particle_color);
                     }
                     for (i, val) in gui_config.animated_values.iter().enumerate() {
-                        push_constants_object.abcd[i] += val;
+                        gui_config.selected_config.abcd[i] += val;
                     }
                     if gui_config.reset_each_frame || reset_next {
                         reset_next = false;
-                        push_constants_pixel.pass = 0;
                         attractor_count = gui_config.selected_config.count as usize;
                         let attractor_objects =
                             generate_random_objects(gui_config.selected_config.mul, attractor_count);
@@ -411,15 +413,19 @@ fn generate_random_objects(mul: f32, count: usize) -> Vec<AttractorObject> {
     attractor_objects
 }
 
-pub fn color_edit_button_rgb4(ui: &mut egui::Ui, rgb: &mut [f32; 4]) -> egui::Response {
-    let mut rgba = egui::Rgba::from_rgb(rgb[0], rgb[1], rgb[2]);
+pub fn color_edit_button_rgb4(ui: &mut egui::Ui, rgb: &mut [f32; 4]) -> Response {
+    let mut rgba = egui::Rgba::from_rgb(
+        linear_from_gamma(rgb[0]),
+        linear_from_gamma(rgb[1]),
+        linear_from_gamma(rgb[2]));
     let response = egui::color_picker::color_edit_button_rgba(
         ui,
         &mut rgba,
-        egui::color_picker::Alpha::Opaque,
+        Alpha::Opaque,
     );
-    rgb[0] = rgba[0];
-    rgb[1] = rgba[1];
-    rgb[2] = rgba[2];
+    let digits = 100000.0;
+    rgb[0] = (gamma_from_linear(rgba[0]) * digits).round() / digits;
+    rgb[1] = (gamma_from_linear(rgba[1]) * digits).round() / digits;
+    rgb[2] = (gamma_from_linear(rgba[2]) * digits).round() / digits;
     response
 }

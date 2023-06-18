@@ -54,3 +54,14 @@ configs:
     background_color: [0.0, 0.0, 0.0, 1.0]
     particle_color: [0.894, 0, 0.5, 1.0]
     mul: 20.0
+  - name: "Dream 3"
+    dt: 0.3
+    mix_pixel: 0.15
+    mix_object: 0.99
+    count: 100000
+    iterations: 30
+    function: Dream
+    abcd: [-2.8276, 1.2813, 1.9655, 0.597]
+    background_color: [0.0, 0.0, 0.0, 1.0]
+    particle_color: [0.894, 0, 0.5, 1.0]
+    mul: 20.0
