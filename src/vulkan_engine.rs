@@ -48,8 +48,8 @@ struct MyVertex {
 #[allow(dead_code)]
 pub struct Engine {
     pub(crate) device: Arc<Device>,
-    memory_allocator: StandardMemoryAllocator,
-    queue: Arc<Queue>,
+    pub(crate) memory_allocator: StandardMemoryAllocator,
+    pub(crate) queue: Arc<Queue>,
     descriptor_set_allocator: StandardDescriptorSetAllocator,
     command_buffer_allocator: StandardCommandBufferAllocator,
     surface: Arc<Surface>,
@@ -350,6 +350,7 @@ impl Engine {
             Some(queue.queue_family_index()),
         )
         .unwrap();
+        let image_view = ImageView::new_default(image.clone()).unwrap();
 
         let sampler = Sampler::new(
             device.clone(),
@@ -361,7 +362,6 @@ impl Engine {
             },
         )
         .unwrap();
-        let image_view = ImageView::new_default(image.clone()).unwrap();
 
         let graphics_pipeline = Engine::get_graphics_pipeline(
             vs,

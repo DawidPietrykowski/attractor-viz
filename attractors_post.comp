@@ -1,0 +1,20 @@
+#version 430 core
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(rgba32f, binding = 4) uniform image2D img_output;
+layout(rgba32f, binding = 5) uniform image2D img_input;
+
+layout(push_constant) uniform PushConstants {
+    vec4 background_color;
+    int pass;
+    float mix;
+} push_constants;
+
+void main(){
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+
+    vec4 pixel = imageLoad(img_input, id);
+    
+    imageStore(img_output, id, pixel);
+}

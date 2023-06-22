@@ -14,6 +14,8 @@ use vulkano::buffer::{BufferContents, BufferUsage};
 use vulkano::command_buffer::{CommandBufferUsage, PrimaryAutoCommandBuffer};
 
 use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
+use vulkano::image::{ImageDimensions, StorageImage};
+use vulkano::image::view::ImageView;
 
 use vulkano::memory::allocator::MemoryUsage;
 use vulkano::pipeline::ComputePipeline;
@@ -194,13 +196,14 @@ fn get_pixel_command_buffer<Pc>(
     engine: &mut Engine,
     compute_pipeline_pixel: &Arc<ComputePipeline>,
     push_constants_pixel: Pc,
+    temp_image_view: Arc<ImageView<StorageImage>>,
 ) -> Arc<PrimaryAutoCommandBuffer>
 where
     Pc: BufferContents,
 {
     let descriptor_set_pixel = engine.create_descriptor_set(
         compute_pipeline_pixel.clone(),
-        [WriteDescriptorSet::image_view(4, engine.image_view.clone())],
+        [WriteDescriptorSet::image_view(5, temp_image_view)],
     );
 
     Arc::new(engine.create_command_buffer(
@@ -216,6 +219,7 @@ fn get_object_buffer_descriptor(
     engine: &mut Engine,
     compute_pipeline_object: &Arc<ComputePipeline>,
     attractor_objects: Vec<AttractorObject>,
+    temp_image_view: Arc<ImageView<StorageImage>>,
 ) -> Arc<PersistentDescriptorSet> {
     let object_buffer = engine.create_buffer_from_iter(
         attractor_objects,
@@ -227,7 +231,7 @@ fn get_object_buffer_descriptor(
         compute_pipeline_object.clone(),
         [
             WriteDescriptorSet::buffer(1, object_buffer),
-            WriteDescriptorSet::image_view(4, engine.image_view.clone()),
+            WriteDescriptorSet::image_view(5, temp_image_view),
         ],
     )
 }
@@ -282,9 +286,10 @@ fn generate_object_buffer(
     compute_pipeline_object: &Arc<ComputePipeline>,
     mul: f32,
     count: usize,
+    temp_image_view: Arc<ImageView<StorageImage>>,
 ) -> Arc<PersistentDescriptorSet> {
     let attractor_objects = generate_random_objects(mul, count);
-    get_object_buffer_descriptor(engine, compute_pipeline_object, attractor_objects)
+    get_object_buffer_descriptor(engine, compute_pipeline_object, attractor_objects, temp_image_view)
 }
 
 fn dispatch_object<Pc>(
@@ -310,13 +315,41 @@ fn dispatch_pixel<Pc>(
     engine: &mut Engine,
     compute_pipeline_pixel: &Arc<ComputePipeline>,
     push_constants_pixel: Pc,
+    temp_image_view: Arc<ImageView<StorageImage>>,
 ) where
     Pc: BufferContents,
 {
     let pixel_command_buffer =
-        get_pixel_command_buffer(engine, compute_pipeline_pixel, push_constants_pixel);
+        get_pixel_command_buffer(engine, compute_pipeline_pixel, push_constants_pixel, temp_image_view);
     engine.dispatch(pixel_command_buffer).wait(None).unwrap();
 }
+
+fn dispatch_post<Pc>(
+    engine: &mut Engine,
+    compute_pipeline_post: &Arc<ComputePipeline>,
+    push_constants_pixel: Pc,
+    temp_image_view: Arc<ImageView<StorageImage>>,
+) where
+    Pc: BufferContents,
+{
+    let descriptor_set_pixel = engine.create_descriptor_set(
+        compute_pipeline_post.clone(),
+        [WriteDescriptorSet::image_view(4, engine.image_view.clone()),
+        WriteDescriptorSet::image_view(5, temp_image_view)],
+    );
+
+    let pixel_command_buffer = Arc::new(engine.create_command_buffer(
+        descriptor_set_pixel,
+        compute_pipeline_post.clone(),
+        [128, 128, 1],
+        push_constants_pixel,
+        CommandBufferUsage::OneTimeSubmit,
+    ));
+
+
+    engine.dispatch(pixel_command_buffer).wait(None).unwrap();
+}
+
 
 #[allow(dead_code)]
 fn main() {
@@ -340,12 +373,23 @@ fn main() {
         }
     }
 
+    mod cs_post {
+        vulkano_shaders::shader! {
+            ty: "compute",
+            path: "attractors_post.comp"
+        }
+    }
+
     let compute_pipeline_object = engine.create_pipeline(
         cs_o::load(engine.device.clone()).expect("failed to create shader module"),
     );
     let compute_pipeline_pixel = engine.create_pipeline(
         cs_p::load(engine.device.clone()).expect("failed to create shader module"),
     );
+    let compute_pipeline_post = engine.create_pipeline(
+        cs_post::load(engine.device.clone()).expect("failed to create shader module"),
+    );
+
 
     let mut push_constants_object = cs_o::PushConstants {
         dt: 1.0,
@@ -365,6 +409,26 @@ fn main() {
         mix: 0.1,
     };
 
+
+    let mut push_constants_post = cs_post::PushConstants {
+        background_color: [0.0, 0.0, 0.0, 0.0],
+        pass: 0_i32,
+        mix: 0.1,
+    };
+
+    let temp_image = StorageImage::new(
+        &engine.memory_allocator,
+        ImageDimensions::Dim2d {
+            width: 1024,
+            height: 1024,
+            array_layers: 1, // images can be arrays of layers
+        },
+        vulkano::format::Format::R32G32B32A32_SFLOAT,
+        Some(engine.queue.queue_family_index()),
+    )
+        .unwrap();
+    let temp_image_view = ImageView::new_default(temp_image).unwrap();
+
     let mut selected_config: Config = configs.last().expect("Config list empty").clone();
 
     let mut left_mb_down = false;
@@ -381,9 +445,10 @@ fn main() {
     let attractor_objects: Vec<AttractorObject> =
         generate_random_objects(selected_config.mul, attractor_count);
     let mut descriptor_set_object =
-        get_object_buffer_descriptor(&mut engine, &compute_pipeline_object, attractor_objects);
+        get_object_buffer_descriptor(&mut engine, &compute_pipeline_object, attractor_objects, temp_image_view.clone());
 
-    dispatch_pixel(&mut engine, &compute_pipeline_pixel, push_constants_pixel);
+    dispatch_pixel(&mut engine, &compute_pipeline_pixel, push_constants_pixel, temp_image_view.clone());
+    dispatch_post(&mut engine, &compute_pipeline_post, push_constants_post, temp_image_view.clone());
     push_constants_pixel.pass += 1;
 
     let mut last_time = Instant::now();
@@ -445,6 +510,7 @@ fn main() {
                         &compute_pipeline_object,
                         selected_config.mul,
                         attractor_count,
+                        temp_image_view.clone()
                     );
                 }
 
@@ -456,7 +522,9 @@ fn main() {
                     descriptor_set_object.clone(),
                 );
 
-                dispatch_pixel(&mut engine, &compute_pipeline_pixel, push_constants_pixel);
+                dispatch_pixel(&mut engine, &compute_pipeline_pixel, push_constants_pixel, temp_image_view.clone());
+
+                dispatch_post(&mut engine, &compute_pipeline_post, push_constants_pixel, temp_image_view.clone());
 
                 push_constants_pixel.pass = 1;
                 push_constants_object.mouse_movement[0] = 0.0;
