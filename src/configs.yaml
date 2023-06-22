@@ -4,11 +4,15 @@ configs:
     mix_pixel: 0.05
     mix_object: 0.99
     count: 5000
-    iterations: 100
+    iterations: 30
     function: Lorentz
     abcd: [10.0, 28.0, 2.667, 0.0]
-    background_color: [0.81, 0.89, 1.0, 1.0]
-    particle_color: [0.0, 0.0, 0.0, 0.0]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
+    # 255, 226, 239
+    background_color: [ 1.0, 0.886, 0.93, 1.0]
+    # 0, 81, 183
+    particle_color: [0.0, 0.317, 0.71, 0.0]
     mul: 30.0
   - name: "Large lorentz"
     dt: 1.5
@@ -18,9 +22,11 @@ configs:
     iterations: 5
     function: Lorentz
     abcd: [10.0, 28.0, 2.667, 0.0]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
     background_color: [0.81, 0.89, 1.0, 1.0]
     particle_color: [0.0, 0.0, 0.0, 0.0]
-    mul: 5.0
+    mul: 25.0
   - name: "Clifford"
     dt: 0.3
     mix_pixel: 0.02
@@ -29,7 +35,9 @@ configs:
     iterations: 30
     function: Clifford
     abcd: [-1.7, 1.8, -1.9, -0.4]
-    background_color: [0.81, 0.89, 1.0, 1.0]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
+    background_color: [1.0, 0.9, 0.9960, 1.0]
     particle_color: [0.78, 0.035, 0.035, 1.0]
     mul: 20.0
   - name: "Dream"
@@ -40,6 +48,8 @@ configs:
     iterations: 30
     function: Dream
     abcd: [-2.8276, 1.2813, 1.9655, 0.597]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
     background_color: [0.0, 0.0, 0.0, 1.0]
     particle_color: [1.0, 1.0, 1.0, 1.0]
     mul: 20.0
@@ -51,17 +61,125 @@ configs:
     iterations: 30
     function: Dream
     abcd: [-2.8276, 1.2813, 1.9655, 0.597]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
     background_color: [0.0, 0.0, 0.0, 1.0]
     particle_color: [0.894, 0, 0.5, 1.0]
     mul: 20.0
-  - name: "Dream 3"
-    dt: 0.3
+  - name: "Wave 1"
+    dt: 1.4
+    mix_pixel: 0.1
+    mix_object: 0.979
+    count: 500000
+    iterations: 4
+    function: Lorentz
+    abcd: [-0.7, -12.25, 0.35, 0.0]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
+    background_color: [0.81, 0.89, 1.0, 1.0]
+    particle_color: [0.0, 0.0, 0.0, 0.0]
+    mul: 16.0
+  - name: "Wave 2"
+    dt: 2.5
+    mix_pixel: 0.135
+    mix_object: 0.993
+    count: 160000
+    iterations: 30
+    function: Lorentz
+    abcd: [-0.053, 0.798,-0.532, 0.0]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
+    background_color: [0.81, 0.89, 1.0, 1.0]
+    particle_color: [0.0, 0.0, 0.0, 0.0]
+    mul: 16.0
+  - name: "Wave 3"
+    dt: 0.347
+    mix_pixel: 0.18
+    mix_object: 0.9825
+    count: 350000
+    iterations: 13
+    function: Lorentz
+    abcd: [-1.471, -13.025, -2.311, 0.0]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
+    background_color: [0.81, 0.89, 1.0, 1.0]
+    particle_color: [0.0, 0.0, 0.0, 0.0]
+    mul: 1.0
+  - name: "Shape"
+    dt: 1.0
+    mix_pixel: 0.06
+    mix_object: 0.995
+    count: 290000
+    iterations: 7
+    function: Lorentz
+    abcd: [-1.9, 14.0, 1.2, 0.0]
+    abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
+    reset_every_frame: false
+    background_color: [0.81, 0.89, 1.0, 1.0]
+    particle_color: [0.91, 0.0, 0.0, 0.0]
+    mul: 3.5
+  - name: "Spiral"
+    dt: 1.0
+    mix_pixel: 0.15
+    mix_object: 0.99
+    count: 100000
+    iterations: 100
+    function: Dream
+    abcd: [ -0.21, 5.574, 0.0, -29.762 ]
+    abcd_animation: [0.000001, 0.000005, 0.0, 0.0, 1.0]
+    reset_every_frame: true
+    background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    particle_color: [ 1.0, 0.87450, 0.5294, 1.0 ]
+    mul: 20.0
+  - name: "Spiral 2"
+    dt: 1.0
     mix_pixel: 0.15
     mix_object: 0.99
     count: 100000
     iterations: 30
     function: Dream
-    abcd: [-2.8276, 1.2813, 1.9655, 0.597]
-    background_color: [0.0, 0.0, 0.0, 1.0]
-    particle_color: [0.894, 0, 0.5, 1.0]
+    abcd: [ -0.21, 1.441, 0.0, -30.0 ]
+    abcd_animation: [-0.000001, 0.001, 0.0, 0.0, 1.0]
+    reset_every_frame: true
+    background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    particle_color: [ 0.0, 1.0, 0.57254, 1.0 ]
     mul: 20.0
+  - name: "Wave 4"
+    dt: 1.0
+    mix_pixel: 0.15
+    mix_object: 0.99
+    count: 50000
+    iterations: 50
+    function: Dream
+    abcd: [ -1.355, 0.347, -2.773, 0.284 ]
+    abcd_animation: [-0.000001, 0.001, 0.0, 0.0, 1.0]
+    reset_every_frame: true
+    background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    particle_color: [ 0.513, 0.0, 1.0, 1.0 ]
+    mul: 20.0
+  - name: "Wave 5"
+    dt: 1.0
+    mix_pixel: 0.2
+    mix_object: 0.985
+    count: 50000
+    iterations: 50
+    function: Dream
+    abcd: [ -1.354, -0.728, -2.773, 0.284 ]
+    abcd_animation: [ -0.000001, 0.001, 0.0, 0.0, 1.0 ]
+    reset_every_frame: true
+    background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    particle_color: [ 0.513, 0.0, 1.0, 1.0 ]
+    mul: 8.0
+  - name: "Wave 6"
+    dt: 1.0
+    mix_pixel: 0.2
+    mix_object: 0.985
+    count: 50000
+    iterations: 50
+    function: Dream
+    abcd: [ -1.229, 0.115, 2.647, -1.450 ]
+    abcd_animation: [ -0.000001, 0.001, 0.0, 0.0, 1.0 ]
+    reset_every_frame: true
+    background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    particle_color: [ 1.0, 0.0, 0.372, 1.0 ]
+    mul: 8.0

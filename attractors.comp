@@ -66,6 +66,11 @@ void main(){
          && (i != 0 || push_constants.attractor_function == 0))
             imageStore(img_output, coords, color);
 
+         float bounds = 100.0f;
+         if((objects[id].position.x < -bounds || objects[id].position.x > bounds) ||
+         (objects[id].position.y < -bounds || objects[id].position.y > bounds))
+             return;
+
          if(push_constants.attractor_function == 0){
              float s = push_constants.abcd.x;
              float r = push_constants.abcd.y;

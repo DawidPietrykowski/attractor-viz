@@ -1,10 +1,10 @@
 mod configs;
 mod vulkan_engine;
 
-use egui_winit_vulkano::{egui, Gui};
 use egui_winit_vulkano::egui::color_picker::Alpha;
 use egui_winit_vulkano::egui::ecolor::{gamma_from_linear, linear_from_gamma};
 use egui_winit_vulkano::egui::{emath, Response, ScrollArea, Slider, WidgetText};
+use egui_winit_vulkano::{egui, Gui};
 use rand::prelude::ThreadRng;
 use rand::Rng;
 use std::sync::Arc;
@@ -58,9 +58,7 @@ struct AttractorObject {
 
 struct GuiConfigs {
     selected_config: Config,
-    reset_each_frame: bool,
     slider_range: f32,
-    animated_values: [f32; 4],
 }
 
 fn generate_ui(
@@ -88,13 +86,28 @@ fn generate_ui(
                             .text("dT")
                             .suffix("s"),
                     );
+                    ui.separator();
+                    ui.label(WidgetText::from("Function variables".to_string()));
                     for (i, val) in gui_config.selected_config.abcd.iter_mut().enumerate() {
                         ui.add(
-                            add_ranged_slider(val, -gui_config.slider_range..=gui_config.slider_range)
-                                .text(String::from("abcd".chars().nth(i).unwrap())),
+                            add_ranged_slider(
+                                val,
+                                -gui_config.slider_range..=gui_config.slider_range,
+                            )
+                            .text(String::from("abcd".chars().nth(i).unwrap())),
                         );
                     }
-                    for (i, val) in gui_config.animated_values.iter_mut().enumerate() {
+                    ui.separator();
+                    ui.label(WidgetText::from("Animation".to_string()));
+                    for (i, val) in gui_config
+                        .selected_config
+                        .abcd_animation
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        if i == 4 {
+                            break;
+                        }
                         ui.add(
                             add_ranged_slider(val, -0.01..=0.01)
                                 .fixed_decimals(5)
@@ -102,11 +115,24 @@ fn generate_ui(
                                 .text(String::from("abcd".chars().nth(i).unwrap())),
                         );
                     }
+                    ui.add(
+                        add_ranged_slider(
+                            &mut gui_config.selected_config.abcd_animation[4],
+                            -5.0..=5.0,
+                        )
+                        .step_by(0.000001)
+                        .drag_value_speed(0.1)
+                        .fixed_decimals(5)
+                        .smart_aim(false)
+                        .text(String::from("Multiplier")),
+                    );
+                    ui.separator();
+                    ui.label(WidgetText::from("Configurations".to_string()));
                     ui.horizontal_wrapped(|ui| {
                         available_configs.iter().for_each(|c| {
                             if ui
                                 .add(egui::widgets::SelectableLabel::new(
-                                    gui_config.selected_config == *c,
+                                    gui_config.selected_config.name == *c.name,
                                     c.clone().name,
                                 ))
                                 .clicked()
@@ -115,11 +141,13 @@ fn generate_ui(
                             }
                         });
                     });
+                    ui.separator();
                     ui.add(Slider::new(&mut gui_config.slider_range, 0.01..=50.0).text("range"));
                     ui.add(
                         Slider::new(&mut gui_config.selected_config.iterations, 1..=500)
                             .text("iterations"),
                     );
+                    ui.separator();
                     ui.add(
                         Slider::new(&mut gui_config.selected_config.mix_pixel, 0.0..=0.5)
                             .text("mix pixel"),
@@ -133,23 +161,32 @@ fn generate_ui(
                             .text("multiplier"),
                     );
                     ui.add(
-                        Slider::new(&mut gui_config.selected_config.count, 1..=1_000_000).text("count"),
+                        Slider::new(&mut gui_config.selected_config.count, 1..=1_000_000)
+                            .text("count"),
                     );
+                    ui.separator();
                     ui.add(egui::Checkbox::new(
-                        &mut gui_config.reset_each_frame,
+                        &mut gui_config.selected_config.reset_every_frame,
                         "Reset after drawing",
                     ));
+                    ui.separator();
                     ui.horizontal(|ui| {
                         color_edit_button_rgb4(ui, &mut gui_config.selected_config.particle_color);
-                        color_edit_button_rgb4(ui, &mut gui_config.selected_config.background_color);
+                        color_edit_button_rgb4(
+                            ui,
+                            &mut gui_config.selected_config.background_color,
+                        );
                     });
                     ui.label(WidgetText::from(format!("Frametime: {} ms", frametime)))
                 })
             });
         });
     });
-    for (i, val) in gui_config.animated_values.iter().enumerate() {
-        gui_config.selected_config.abcd[i] += val;
+    let time_multiplier = (frametime as f32) / (1000.0 / 60.0);
+    for i in 0..4 {
+        gui_config.selected_config.abcd[i] += gui_config.selected_config.abcd_animation[i]
+            * time_multiplier
+            * gui_config.selected_config.abcd_animation[4];
     }
 }
 
@@ -250,7 +287,6 @@ fn generate_object_buffer(
     get_object_buffer_descriptor(engine, compute_pipeline_object, attractor_objects)
 }
 
-
 fn dispatch_object<Pc>(
     engine: &mut Engine,
     compute_pipeline_object: Arc<ComputePipeline>,
@@ -338,13 +374,12 @@ fn main() {
     apply_config_pixel!(push_constants_pixel, selected_config);
 
     let mut gui_config: GuiConfigs = GuiConfigs {
-        animated_values: [0.0; 4],
         selected_config: selected_config.clone(),
-        reset_each_frame: false,
         slider_range: 50.0,
     };
 
-    let attractor_objects: Vec<AttractorObject> = generate_random_objects(1.0, attractor_count);
+    let attractor_objects: Vec<AttractorObject> =
+        generate_random_objects(selected_config.mul, attractor_count);
     let mut descriptor_set_object =
         get_object_buffer_descriptor(&mut engine, &compute_pipeline_object, attractor_objects);
 
@@ -385,7 +420,12 @@ fn main() {
                 _ => {}
             },
             Event::RedrawEventsCleared => {
-                generate_ui(&mut engine.egui, &mut gui_config, configs.to_vec(), &mut last_time);
+                generate_ui(
+                    &mut engine.egui,
+                    &mut gui_config,
+                    configs.to_vec(),
+                    &mut last_time,
+                );
 
                 apply_config_object!(push_constants_object, gui_config.selected_config);
                 apply_config_pixel!(push_constants_pixel, gui_config.selected_config);
@@ -393,7 +433,7 @@ fn main() {
                 if selected_config.name != gui_config.selected_config.name {
                     push_constants_pixel.pass = 0;
                 }
-                if gui_config.reset_each_frame
+                if gui_config.selected_config.reset_every_frame
                     || reset_next
                     || selected_config.name != gui_config.selected_config.name
                 {

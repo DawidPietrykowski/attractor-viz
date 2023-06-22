@@ -46,9 +46,11 @@ pub struct Config {
     pub iterations: i32,
     pub function: AttractorFunction,
     pub abcd: [f32; 4],
+    pub abcd_animation: [f32; 5],
     pub background_color: [f32; 4],
     pub particle_color: [f32; 4],
     pub mul: f32,
+    pub reset_every_frame: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
