@@ -14,8 +14,8 @@ use vulkano::buffer::{BufferContents, BufferUsage};
 use vulkano::command_buffer::{CommandBufferUsage, PrimaryAutoCommandBuffer};
 
 use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
-use vulkano::image::{ImageDimensions, StorageImage};
 use vulkano::image::view::ImageView;
+use vulkano::image::{ImageDimensions, StorageImage};
 
 use vulkano::memory::allocator::MemoryUsage;
 use vulkano::pipeline::ComputePipeline;
@@ -158,6 +158,12 @@ fn generate_ui(
                         Slider::new(&mut gui_config.selected_config.mix_object, 0.9..=0.9999)
                             .text("mix object"),
                     );
+                    ui.separator();
+                    ui.label(WidgetText::from("Stops".to_string()));
+                    for (i, val) in gui_config.selected_config.stops.iter_mut().enumerate() {
+                        ui.add(add_ranged_slider(val, 0.0..=1.0).text(format!("{}", i + 1)));
+                    }
+                    ui.separator();
                     ui.add(
                         Slider::new(&mut gui_config.selected_config.mul, 0.0..=100.0)
                             .text("multiplier"),
@@ -174,6 +180,7 @@ fn generate_ui(
                     ui.separator();
                     ui.horizontal(|ui| {
                         color_edit_button_rgb4(ui, &mut gui_config.selected_config.particle_color);
+                        color_edit_button_rgb4(ui, &mut gui_config.selected_config.mid_color);
                         color_edit_button_rgb4(
                             ui,
                             &mut gui_config.selected_config.background_color,
@@ -289,7 +296,12 @@ fn generate_object_buffer(
     temp_image_view: Arc<ImageView<StorageImage>>,
 ) -> Arc<PersistentDescriptorSet> {
     let attractor_objects = generate_random_objects(mul, count);
-    get_object_buffer_descriptor(engine, compute_pipeline_object, attractor_objects, temp_image_view)
+    get_object_buffer_descriptor(
+        engine,
+        compute_pipeline_object,
+        attractor_objects,
+        temp_image_view,
+    )
 }
 
 fn dispatch_object<Pc>(
@@ -319,8 +331,12 @@ fn dispatch_pixel<Pc>(
 ) where
     Pc: BufferContents,
 {
-    let pixel_command_buffer =
-        get_pixel_command_buffer(engine, compute_pipeline_pixel, push_constants_pixel, temp_image_view);
+    let pixel_command_buffer = get_pixel_command_buffer(
+        engine,
+        compute_pipeline_pixel,
+        push_constants_pixel,
+        temp_image_view,
+    );
     engine.dispatch(pixel_command_buffer).wait(None).unwrap();
 }
 
@@ -334,8 +350,10 @@ fn dispatch_post<Pc>(
 {
     let descriptor_set_pixel = engine.create_descriptor_set(
         compute_pipeline_post.clone(),
-        [WriteDescriptorSet::image_view(4, engine.image_view.clone()),
-        WriteDescriptorSet::image_view(5, temp_image_view)],
+        [
+            WriteDescriptorSet::image_view(4, engine.image_view.clone()),
+            WriteDescriptorSet::image_view(5, temp_image_view),
+        ],
     );
 
     let pixel_command_buffer = Arc::new(engine.create_command_buffer(
@@ -346,10 +364,8 @@ fn dispatch_post<Pc>(
         CommandBufferUsage::OneTimeSubmit,
     ));
 
-
     engine.dispatch(pixel_command_buffer).wait(None).unwrap();
 }
-
 
 #[allow(dead_code)]
 fn main() {
@@ -390,7 +406,6 @@ fn main() {
         cs_post::load(engine.device.clone()).expect("failed to create shader module"),
     );
 
-
     let mut push_constants_object = cs_o::PushConstants {
         dt: 1.0,
         mix: 0.99,
@@ -409,11 +424,12 @@ fn main() {
         mix: 0.1,
     };
 
-
     let mut push_constants_post = cs_post::PushConstants {
         background_color: [0.0, 0.0, 0.0, 0.0],
-        pass: 0_i32,
-        mix: 0.1,
+        mid_color: [0.0, 0.0, 0.0, 0.0],
+        particle_color: [0.0, 0.0, 0.0, 0.0],
+        pass: 0_i32.into(),
+        stops: [0.0, 0.0, 1.0],
     };
 
     let temp_image = StorageImage::new(
@@ -426,7 +442,7 @@ fn main() {
         vulkano::format::Format::R32G32B32A32_SFLOAT,
         Some(engine.queue.queue_family_index()),
     )
-        .unwrap();
+    .unwrap();
     let temp_image_view = ImageView::new_default(temp_image).unwrap();
 
     let mut selected_config: Config = configs.last().expect("Config list empty").clone();
@@ -436,6 +452,7 @@ fn main() {
     let mut attractor_count: usize = selected_config.count as usize;
     apply_config_object!(push_constants_object, selected_config);
     apply_config_pixel!(push_constants_pixel, selected_config);
+    apply_config_post!(push_constants_post, selected_config);
 
     let mut gui_config: GuiConfigs = GuiConfigs {
         selected_config: selected_config.clone(),
@@ -444,11 +461,25 @@ fn main() {
 
     let attractor_objects: Vec<AttractorObject> =
         generate_random_objects(selected_config.mul, attractor_count);
-    let mut descriptor_set_object =
-        get_object_buffer_descriptor(&mut engine, &compute_pipeline_object, attractor_objects, temp_image_view.clone());
+    let mut descriptor_set_object = get_object_buffer_descriptor(
+        &mut engine,
+        &compute_pipeline_object,
+        attractor_objects,
+        temp_image_view.clone(),
+    );
 
-    dispatch_pixel(&mut engine, &compute_pipeline_pixel, push_constants_pixel, temp_image_view.clone());
-    dispatch_post(&mut engine, &compute_pipeline_post, push_constants_post, temp_image_view.clone());
+    dispatch_pixel(
+        &mut engine,
+        &compute_pipeline_pixel,
+        push_constants_pixel,
+        temp_image_view.clone(),
+    );
+    dispatch_post(
+        &mut engine,
+        &compute_pipeline_post,
+        push_constants_post,
+        temp_image_view.clone(),
+    );
     push_constants_pixel.pass += 1;
 
     let mut last_time = Instant::now();
@@ -494,6 +525,7 @@ fn main() {
 
                 apply_config_object!(push_constants_object, gui_config.selected_config);
                 apply_config_pixel!(push_constants_pixel, gui_config.selected_config);
+                apply_config_post!(push_constants_post, gui_config.selected_config);
 
                 if selected_config.name != gui_config.selected_config.name {
                     push_constants_pixel.pass = 0;
@@ -510,7 +542,7 @@ fn main() {
                         &compute_pipeline_object,
                         selected_config.mul,
                         attractor_count,
-                        temp_image_view.clone()
+                        temp_image_view.clone(),
                     );
                 }
 
@@ -522,9 +554,19 @@ fn main() {
                     descriptor_set_object.clone(),
                 );
 
-                dispatch_pixel(&mut engine, &compute_pipeline_pixel, push_constants_pixel, temp_image_view.clone());
+                dispatch_pixel(
+                    &mut engine,
+                    &compute_pipeline_pixel,
+                    push_constants_pixel,
+                    temp_image_view.clone(),
+                );
 
-                dispatch_post(&mut engine, &compute_pipeline_post, push_constants_pixel, temp_image_view.clone());
+                dispatch_post(
+                    &mut engine,
+                    &compute_pipeline_post,
+                    push_constants_post,
+                    temp_image_view.clone(),
+                );
 
                 push_constants_pixel.pass = 1;
                 push_constants_object.mouse_movement[0] = 0.0;

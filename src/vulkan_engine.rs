@@ -404,7 +404,7 @@ impl Engine {
         let mut windows = VulkanoWindows::default();
         let descriptor = WindowDescriptor {
             width: 420.0,
-            height: 600.0,
+            height: 800.0,
             position: Some([0.0, 0.0]),
             ..WindowDescriptor::default()
         };

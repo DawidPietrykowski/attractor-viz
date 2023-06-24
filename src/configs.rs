@@ -22,8 +22,18 @@ macro_rules! apply_config_pixel {
     }};
 }
 
+macro_rules! apply_config_post {
+    ( $pc:expr, $conf:expr ) => {{
+        $pc.background_color = $conf.background_color;
+        $pc.mid_color = $conf.mid_color;
+        $pc.particle_color = $conf.particle_color;
+        $pc.stops = $conf.stops;
+    }};
+}
+
 pub(crate) use apply_config_object;
 pub(crate) use apply_config_pixel;
+pub(crate) use apply_config_post;
 
 use serde::{Deserialize, Serialize};
 
@@ -48,8 +58,10 @@ pub struct Config {
     pub abcd: [f32; 4],
     pub abcd_animation: [f32; 5],
     pub background_color: [f32; 4],
+    pub mid_color: [f32; 4],
     pub particle_color: [f32; 4],
     pub mul: f32,
+    pub stops: [f32; 3],
     pub reset_every_frame: bool,
 }
 

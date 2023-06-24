@@ -7,14 +7,38 @@ layout(rgba32f, binding = 5) uniform image2D img_input;
 
 layout(push_constant) uniform PushConstants {
     vec4 background_color;
+    vec4 mid_color;
+    vec4 particle_color;
     int pass;
-    float mix;
+    vec3 stops;
 } push_constants;
+
+vec4 getColorFromGradient(float t) {
+    // Define gradient colors
+    vec4 color1 = push_constants.background_color; //vec4(1.0, 0.0, 0.0, 1.0);  // Red
+    vec4 color2 = push_constants.mid_color;//vec4(0.0, 1.0, 0.0, 1.0);  // Green
+    vec4 color3 = push_constants.particle_color;//vec4(0.0, 0.0, 1.0, 1.0);  // Blue
+
+    // Define gradient stops (0.0 to 1.0)
+    float stop1 = push_constants.stops.x;
+    float stop2 = push_constants.stops.y;
+    float stop3 = push_constants.stops.z;
+
+    // Calculate interpolation weights
+    float weight1 = smoothstep(stop1, stop2, t);
+    float weight2 = smoothstep(stop2, stop3, t);
+
+    // Interpolate between colors
+    vec4 interpolatedColor = mix(color1, color2, weight1);
+    interpolatedColor = mix(interpolatedColor, color3, weight2);
+
+    return interpolatedColor;
+}
 
 void main(){
     ivec2 id = ivec2(gl_GlobalInvocationID.xy);
 
     vec4 pixel = imageLoad(img_input, id);
     
-    imageStore(img_output, id, pixel);
+    imageStore(img_output, id, getColorFromGradient(pixel.x));
 }

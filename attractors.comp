@@ -59,7 +59,7 @@ void main(){
          ivec2 coords = GetPixelCoords(x, y);
 
          vec4 pixel = imageLoad(img_output, coords);
-         vec4 color = mix(push_constants.particle_color, pixel, push_constants.mix);
+         vec4 color = mix(vec4(1), pixel, push_constants.mix);
 
          if ((coords.x >= 0 && coords.x < push_constants.screen_size.x)
          && (coords.y >= 0 && coords.y < push_constants.screen_size.y)

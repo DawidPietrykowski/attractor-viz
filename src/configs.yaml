@@ -9,11 +9,11 @@ configs:
     abcd: [10.0, 28.0, 2.667, 0.0]
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
-    # 255, 226, 239
     background_color: [ 1.0, 0.886, 0.93, 1.0]
-    # 0, 81, 183
+    mid_color: [ 1.0, 0.886, 0.93, 1.0]
     particle_color: [0.0, 0.317, 0.71, 0.0]
     mul: 30.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Large lorentz"
     dt: 1.5
     mix_pixel: 0.15
@@ -25,8 +25,10 @@ configs:
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
     background_color: [0.81, 0.89, 1.0, 1.0]
+    mid_color: [0.81, 0.89, 1.0, 1.0]
     particle_color: [0.0, 0.0, 0.0, 0.0]
     mul: 25.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Clifford"
     dt: 0.3
     mix_pixel: 0.02
@@ -38,8 +40,10 @@ configs:
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
     background_color: [1.0, 0.9, 0.9960, 1.0]
+    mid_color: [1.0, 0.9, 0.9960, 1.0]
     particle_color: [0.78, 0.035, 0.035, 1.0]
     mul: 20.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Dream"
     dt: 0.3
     mix_pixel: 0.15
@@ -51,8 +55,10 @@ configs:
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
     background_color: [0.0, 0.0, 0.0, 1.0]
+    mid_color: [ 0.0, 0.0, 0.0, 1.0]
     particle_color: [1.0, 1.0, 1.0, 1.0]
     mul: 20.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Dream 2"
     dt: 0.3
     mix_pixel: 0.15
@@ -64,8 +70,10 @@ configs:
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
     background_color: [0.0, 0.0, 0.0, 1.0]
+    mid_color: [ 0.0, 0.0, 0.0, 1.0]
     particle_color: [0.894, 0, 0.5, 1.0]
     mul: 20.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Wave 1"
     dt: 1.4
     mix_pixel: 0.1
@@ -77,8 +85,10 @@ configs:
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
     background_color: [0.81, 0.89, 1.0, 1.0]
+    mid_color: [0.81, 0.89, 1.0, 1.0]
     particle_color: [0.0, 0.0, 0.0, 0.0]
     mul: 16.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Wave 2"
     dt: 2.5
     mix_pixel: 0.135
@@ -90,8 +100,10 @@ configs:
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
     background_color: [0.81, 0.89, 1.0, 1.0]
+    mid_color: [0.81, 0.89, 1.0, 1.0]
     particle_color: [0.0, 0.0, 0.0, 0.0]
     mul: 16.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Wave 3"
     dt: 0.347
     mix_pixel: 0.18
@@ -103,8 +115,10 @@ configs:
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
     background_color: [0.81, 0.89, 1.0, 1.0]
+    mid_color: [0.81, 0.89, 1.0, 1.0]
     particle_color: [0.0, 0.0, 0.0, 0.0]
     mul: 1.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Shape"
     dt: 1.0
     mix_pixel: 0.06
@@ -116,8 +130,10 @@ configs:
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
     background_color: [0.81, 0.89, 1.0, 1.0]
+    mid_color: [0.81, 0.89, 1.0, 1.0]
     particle_color: [0.91, 0.0, 0.0, 0.0]
     mul: 3.5
+    stops: [0.0, 0.0, 1.0]
   - name: "Spiral"
     dt: 1.0
     mix_pixel: 0.15
@@ -129,8 +145,10 @@ configs:
     abcd_animation: [0.000001, 0.000005, 0.0, 0.0, 1.0]
     reset_every_frame: true
     background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    mid_color: [ 0.0, 0.0, 0.0, 1.0]
     particle_color: [ 1.0, 0.87450, 0.5294, 1.0 ]
     mul: 20.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Spiral 2"
     dt: 1.0
     mix_pixel: 0.15
@@ -142,8 +160,10 @@ configs:
     abcd_animation: [-0.000001, 0.001, 0.0, 0.0, 1.0]
     reset_every_frame: true
     background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    mid_color: [ 0.0, 0.0, 0.0, 1.0]
     particle_color: [ 0.0, 1.0, 0.57254, 1.0 ]
     mul: 20.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Wave 4"
     dt: 1.0
     mix_pixel: 0.15
@@ -155,8 +175,10 @@ configs:
     abcd_animation: [-0.000001, 0.001, 0.0, 0.0, 1.0]
     reset_every_frame: true
     background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    mid_color: [ 0.0, 0.0, 0.0, 1.0]
     particle_color: [ 0.513, 0.0, 1.0, 1.0 ]
     mul: 20.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Wave 5"
     dt: 1.0
     mix_pixel: 0.2
@@ -168,8 +190,10 @@ configs:
     abcd_animation: [ -0.000001, 0.001, 0.0, 0.0, 1.0 ]
     reset_every_frame: true
     background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    mid_color: [ 0.0, 0.0, 0.0, 1.0]
     particle_color: [ 0.513, 0.0, 1.0, 1.0 ]
     mul: 8.0
+    stops: [0.0, 0.0, 1.0]
   - name: "Wave 6"
     dt: 1.0
     mix_pixel: 0.2
@@ -181,5 +205,22 @@ configs:
     abcd_animation: [ -0.000001, 0.001, 0.0, 0.0, 1.0 ]
     reset_every_frame: true
     background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    mid_color: [ 0.0, 0.0, 0.0, 1.0]
     particle_color: [ 1.0, 0.0, 0.372, 1.0 ]
     mul: 8.0
+    stops: [0.0, 0.0, 1.0]
+  - name: "Wave colored"
+    dt: 1.0
+    mix_pixel: 0.2
+    mix_object: 0.985
+    count: 50000
+    iterations: 50
+    function: Dream
+    abcd: [ -1.229, 0.115, 2.647, -1.450 ]
+    abcd_animation: [ -0.000001, 0.001, 0.0, 0.0, 1.0 ]
+    reset_every_frame: true
+    background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    mid_color: [ 1.0, 0.0, 0.372, 1.0 ]
+    particle_color: [ 1.0, 0.0, 0.372, 1.0 ]
+    mul: 8.0
+    stops: [0.0, 0.0, 1.0]
