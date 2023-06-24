@@ -35,10 +35,24 @@ vec4 getColorFromGradient(float t) {
     return interpolatedColor;
 }
 
+float mapToZeroOne(float value) {
+    return value / (value + 1.0);
+}
+
+float mapToZeroOne2(float value) {
+    return pow(value, 0.5f);
+}
+
 void main(){
     ivec2 id = ivec2(gl_GlobalInvocationID.xy);
 
     vec4 pixel = imageLoad(img_input, id);
     
-    imageStore(img_output, id, getColorFromGradient(pixel.x));
+    //    imageStore(img_output, id, getColorFromGradient(mapToZeroOne(pixel.x)));
+
+    //    vec4 color = vec4(mapToZeroOne(pixel.x));
+    //    color.w = 1.0;
+    //    imageStore(img_output, id, color);
+
+    imageStore(img_output, id, getColorFromGradient(mapToZeroOne2(pixel.x)));
 }

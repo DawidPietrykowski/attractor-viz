@@ -179,6 +179,21 @@ configs:
     particle_color: [ 0.513, 0.0, 1.0, 1.0 ]
     mul: 20.0
     stops: [0.0, 0.0, 1.0]
+  - name: "Wave 5 colored"
+    dt: 1.0
+    mix_pixel: 0.165
+    mix_object: 0.9955
+    count: 75000
+    iterations: 40
+    function: Dream
+    abcd: [ -1.354, -0.728, -2.773, 0.284 ]
+    abcd_animation: [ 0.0, 0.001, 0.0, 0.0, 1.0 ]
+    reset_every_frame: true
+    background_color: [ 0.0, 0.0, 0.0, 1.0 ]
+    mid_color: [ 0.513, 0.0, 1.0, 1.0 ]
+    particle_color: [ 1.0, 1.0, 1.0, 1.0 ]
+    mul: 20.0
+    stops: [ 0.0, 0.798, 0.95 ]
   - name: "Wave 5"
     dt: 1.0
     mix_pixel: 0.2
@@ -224,3 +239,48 @@ configs:
     particle_color: [ 1.0, 0.0, 0.372, 1.0 ]
     mul: 8.0
     stops: [0.0, 0.0, 1.0]
+  - name: "Cliff colored"
+    dt: 1.0
+    mix_pixel: 0.01
+    mix_object: 0.9999
+    count: 130000
+    iterations: 262
+    function: Clifford
+    abcd: [ -1.4, 1.6, 1.0, 0.7 ]
+    abcd_animation: [ 0.0, 0.0, 0.0, 0.0, 1.0 ]
+    reset_every_frame: true
+    background_color: [ 1.0, 1.0, 1.0, 1.0 ]
+    mid_color: [ 0.545, 0.298, 1.0, 1.0 ]
+    particle_color: [ 0.0, 1.0, 0.76, 1.0 ]
+    mul: 8.0
+    stops: [0.0, 0.724, 1.0]
+  - name: "Cliff colored 2"
+    dt: 1.0
+    mix_pixel: 0.1
+    mix_object: 0.999
+    count: 130000
+    iterations: 30
+    function: Clifford
+    abcd: [ -1.4, 1.6, 1.0, 0.7 ]
+    abcd_animation: [ 0.0, -0.001, 0.0, 0.0, 1.0 ]
+    reset_every_frame: true
+    background_color: [ 1.0, 1.0, 1.0, 1.0 ]
+    mid_color: [ 0.545, 0.298, 1.0, 1.0 ]
+    particle_color: [ 0.0, 1.0, 0.76, 1.0 ]
+    mul: 8.0
+    stops: [ 0.0, 0.724, 1.0 ]
+  - name: "Cliff colored 3"
+    dt: 1.0
+    mix_pixel: 0.1
+    mix_object: 0.999
+    count: 130000
+    iterations: 40
+    function: Clifford
+    abcd: [ -1.049, 1.078, -0.7, -1.052 ]
+    abcd_animation: [ 0.0, 0.0, 0.004, 0.0, 1.0 ]
+    reset_every_frame: true
+    background_color: [ 1.0, 1.0, 1.0, 1.0 ]
+    mid_color: [ 0.545, 0.298, 1.0, 1.0 ]
+    particle_color: [ 0.0, 1.0, 0.76, 1.0 ]
+    mul: 17.0
+    stops: [ 0.0, 0.724, 1.0 ]

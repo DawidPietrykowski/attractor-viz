@@ -12,8 +12,8 @@ use vulkano::descriptor_set::allocator::{
     StandardDescriptorSetAlloc, StandardDescriptorSetAllocator,
 };
 use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
-use vulkano::device::physical::PhysicalDeviceType;
-use vulkano::device::{Device, Queue};
+use vulkano::device::physical::{PhysicalDevice, PhysicalDeviceType};
+use vulkano::device::{Device, Queue, QueueFlags};
 use vulkano::image::view::ImageView;
 use vulkano::image::{ImageDimensions, ImageUsage, StorageImage, SwapchainImage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage, StandardMemoryAllocator};
@@ -78,6 +78,11 @@ impl Engine {
         use vulkano::instance::{Instance, InstanceCreateInfo};
         use vulkano::VulkanLibrary;
 
+        let main_window_size = [1024, 1024];
+        let config_window_size = [420.0, 1024.0];
+        let window_title = "Vulkan renderer";
+        let config_window_title = "Configuration window";
+
         let library = VulkanLibrary::new().expect("no local Vulkan library/DLL");
         let required_extensions = vulkano_win::required_extensions(&library);
         let instance = Instance::new(
@@ -100,7 +105,8 @@ impl Engine {
 
         let event_loop = EventLoop::new(); // ignore this for now
         let surface = WindowBuilder::new()
-            .with_inner_size(PhysicalSize::new(1024, 1024))
+            .with_title(window_title)
+            .with_inner_size(PhysicalSize::new(main_window_size[0], main_window_size[1]))
             .build_vk_surface(&event_loop, instance.clone())
             .unwrap();
 
@@ -144,40 +150,7 @@ impl Engine {
             println!("{} - {}", i, dev.properties().device_name);
         }
 
-        for family in physical_device.queue_family_properties() {
-            println!(
-                "Found a queue family with {:?} queue(s)",
-                family.queue_count
-            );
-            let mut supported_flags: String = "".to_owned();
-            let all_flags = [
-                QueueFlags::GRAPHICS,
-                QueueFlags::COMPUTE,
-                QueueFlags::TRANSFER,
-                QueueFlags::SPARSE_BINDING,
-                QueueFlags::PROTECTED,
-                QueueFlags::VIDEO_DECODE,
-                QueueFlags::VIDEO_ENCODE,
-                QueueFlags::OPTICAL_FLOW,
-            ];
-            let all_flags_names = [
-                "GRAPHICS",
-                "COMPUTE",
-                "TRANSFER",
-                "SPARSE_BINDING",
-                "PROTECTED",
-                "VIDEO_DECODE",
-                "VIDEO_ENCODE",
-                "OPTICAL_FLOW",
-            ];
-            for i in 0..all_flags.len() {
-                if family.queue_flags.contains(all_flags[i]) {
-                    supported_flags.push_str(all_flags_names[i]);
-                    supported_flags.push(' ');
-                }
-            }
-            println!("{}", supported_flags);
-        }
+        Self::print_supported_queue_flags(&physical_device);
 
         use vulkano::device::QueueFlags;
         use vulkano::device::{DeviceCreateInfo, QueueCreateInfo};
@@ -342,8 +315,8 @@ impl Engine {
         let image = StorageImage::new(
             &memory_allocator,
             ImageDimensions::Dim2d {
-                width: 1024,
-                height: 1024,
+                width: main_window_size[0],
+                height: main_window_size[1],
                 array_layers: 1, // images can be arrays of layers
             },
             vulkano::format::Format::R32G32B32A32_SFLOAT,
@@ -403,9 +376,10 @@ impl Engine {
         let context = VulkanoContext::new(VulkanoConfig::default());
         let mut windows = VulkanoWindows::default();
         let descriptor = WindowDescriptor {
-            width: 420.0,
-            height: 800.0,
+            width: config_window_size[0],
+            height: config_window_size[1],
             position: Some([0.0, 0.0]),
+            title: config_window_title.to_owned(),
             ..WindowDescriptor::default()
         };
         windows.create_window(&event_loop, &context, &descriptor, |ci| {
@@ -444,6 +418,43 @@ impl Engine {
             egui,
             egui_windows: windows,
             main_window_id,
+        }
+    }
+
+    fn print_supported_queue_flags(physical_device: &Arc<PhysicalDevice>) {
+        for family in physical_device.queue_family_properties() {
+            println!(
+                "Found a queue family with {:?} queue(s)",
+                family.queue_count
+            );
+            let mut supported_flags: String = "".to_owned();
+            let all_flags = [
+                QueueFlags::GRAPHICS,
+                QueueFlags::COMPUTE,
+                QueueFlags::TRANSFER,
+                QueueFlags::SPARSE_BINDING,
+                QueueFlags::PROTECTED,
+                QueueFlags::VIDEO_DECODE,
+                QueueFlags::VIDEO_ENCODE,
+                QueueFlags::OPTICAL_FLOW,
+            ];
+            let all_flags_names = [
+                "GRAPHICS",
+                "COMPUTE",
+                "TRANSFER",
+                "SPARSE_BINDING",
+                "PROTECTED",
+                "VIDEO_DECODE",
+                "VIDEO_ENCODE",
+                "OPTICAL_FLOW",
+            ];
+            for i in 0..all_flags.len() {
+                if family.queue_flags.contains(all_flags[i]) {
+                    supported_flags.push_str(all_flags_names[i]);
+                    supported_flags.push(' ');
+                }
+            }
+            println!("{}", supported_flags);
         }
     }
 
