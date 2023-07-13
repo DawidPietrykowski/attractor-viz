@@ -9,8 +9,8 @@ configs:
     abcd: [10.0, 28.0, 2.667, 0.0]
     abcd_animation: [0.0, 0.0, 0.0, 0.0, 1.0]
     reset_every_frame: false
-    background_color: [ 1.0, 0.886, 0.93, 1.0]
-    mid_color: [ 1.0, 0.886, 0.93, 1.0]
+    background_color: [ 1.0, 1.0, 1.0, 1.0]
+    mid_color: [ 1.0, 1.0, 1.0, 1.0]
     particle_color: [0.0, 0.317, 0.71, 0.0]
     mul: 30.0
     stops: [0.0, 0.0, 1.0]
@@ -116,7 +116,7 @@ configs:
     reset_every_frame: false
     background_color: [0.81, 0.89, 1.0, 1.0]
     mid_color: [0.81, 0.89, 1.0, 1.0]
-    particle_color: [0.0, 0.0, 0.0, 0.0]
+    particle_color: [0.313, 0.0, 0.596, 1.0]
     mul: 1.0
     stops: [0.0, 0.0, 1.0]
   - name: "Shape"
