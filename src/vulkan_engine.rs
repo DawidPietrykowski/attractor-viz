@@ -15,7 +15,8 @@ use vulkano::descriptor_set::{PersistentDescriptorSet, WriteDescriptorSet};
 use vulkano::device::physical::{PhysicalDevice, PhysicalDeviceType};
 use vulkano::device::{Device, Queue, QueueFlags};
 use vulkano::image::view::ImageView;
-use vulkano::image::{ImageDimensions, ImageUsage, StorageImage, SwapchainImage};
+use vulkano::image::{ImageDimensions, ImageUsage, SampleCount, StorageImage, SwapchainImage};
+use vulkano::format::{Format, NumericType};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryUsage, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::input_assembly::{InputAssemblyState, PrimitiveTopology};
 use vulkano::pipeline::graphics::vertex_input::{Vertex, VertexDefinition};
@@ -391,7 +392,7 @@ impl Engine {
             &event_loop,
             renderer.surface(),
             renderer.graphics_queue(),
-            GuiConfig::default(),
+            GuiConfig { preferred_format: Some(Format::B8G8R8A8_SRGB), is_overlay: false, samples: SampleCount::Sample1 }
         );
 
         Engine {
